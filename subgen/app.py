@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 from urllib.parse import unquote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import __version__, pipeline, probe as media_probe
+from .party import PartyHub
 from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
@@ -45,6 +46,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config()
     jobs = JobManager(config)
     skips = SkipStore(config)
+    party = PartyHub()
     app = FastAPI(title="stremio-subgen", version=__version__)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -100,6 +102,36 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(400, "type must be intro, recap or outro")
         skips.mark(imdb, season, episode, body.type, body.start, body.end)
         return skips.segments(imdb, season, episode, None)
+
+    @app.websocket("/party/{room_name}")
+    async def party_room(websocket: WebSocket, room_name: str):
+        if not party.valid_room(room_name):
+            await websocket.close(code=4400)
+            return
+        await websocket.accept()
+        try:
+            hello = await websocket.receive_json()
+        except Exception:  # noqa: BLE001
+            await websocket.close()
+            return
+        if not isinstance(hello, dict) or hello.get("type") != "join":
+            await websocket.close(code=4400)
+            return
+        try:
+            room, member = await party.join(room_name, str(hello.get("name") or ""), hello.get("media"), websocket.send_json)
+        except ValueError as error:
+            await websocket.send_json({"type": "error", "message": str(error)})
+            await websocket.close()
+            return
+        try:
+            while True:
+                message = await websocket.receive_json()
+                if isinstance(message, dict) and message.get("type") == "state":
+                    await party.update(room, member, message)
+        except (WebSocketDisconnect, RuntimeError, ValueError):
+            pass
+        finally:
+            await party.leave(room, member)
 
     @app.post("/jobs")
     def create_job(body: JobRequest, request: Request):
