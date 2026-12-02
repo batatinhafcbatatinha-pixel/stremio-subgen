@@ -45,3 +45,17 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 
 - O serviço escuta na rede local (para a TV alcançar) e baixa o áudio de qualquer URL que receber. Não exponha a porta 7861 para a internet.
 - Para torrents, o áudio vem do servidor de streaming do Stremio; o arquivo inteiro é lido uma vez.
+
+## Legal
+
+Projeto não oficial, sem ligação com a Stremio. Só processa o arquivo que você está assistindo, e só quando você pede. Nada sai do seu PC.
+
+## Licença
+
+MIT.
+
+## Créditos
+
+- [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) e [Whisper](https://github.com/openai/whisper) da OpenAI (MIT)
+- [Ollama](https://ollama.com) (MIT) e o modelo [Gemma](https://ai.google.dev/gemma), sujeito aos termos de uso do Google
+- [FastAPI](https://fastapi.tiangolo.com), [FFmpeg](https://ffmpeg.org)
