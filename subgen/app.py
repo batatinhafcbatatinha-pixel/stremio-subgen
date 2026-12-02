@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import __version__, pipeline, probe as media_probe
+from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
 
@@ -29,9 +30,21 @@ class JobRequest(BaseModel):
     videoHash: str | None = None
 
 
+class DetectBody(BaseModel):
+    url: str
+    duration: int | None = None  # ms
+
+
+class MarkBody(BaseModel):
+    type: str
+    start: int | None = None  # ms; null clears
+    end: int | None = None
+
+
 def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config()
     jobs = JobManager(config)
+    skips = SkipStore(config)
     app = FastAPI(title="stremio-subgen", version=__version__)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -61,6 +74,32 @@ def create_app(config: Config | None = None) -> FastAPI:
             return media_probe.probe(config, url)
         except Exception as error:  # noqa: BLE001 - reported to the client
             raise HTTPException(502, str(error)) from error
+
+    def episode_or_400(episode_id: str):
+        parsed = parse_episode(episode_id)
+        if parsed is None:
+            raise HTTPException(400, "id must be tt<imdb>:<season>:<episode>")
+        return parsed
+
+    @app.get("/segments/{episode_id}")
+    def segments(episode_id: str, duration: int | None = None):
+        imdb, season, episode = episode_or_400(episode_id)
+        return skips.segments(imdb, season, episode, duration)
+
+    @app.post("/segments/{episode_id}/detect")
+    def detect_segments(episode_id: str, body: DetectBody):
+        imdb, season, episode = episode_or_400(episode_id)
+        if not body.url.startswith(("http://", "https://")):
+            raise HTTPException(400, "url must be http(s)")
+        return {"detection": skips.detect(DetectRequest(imdb, season, episode, body.url, body.duration / 1000 if body.duration else 0))}
+
+    @app.post("/segments/{episode_id}/mark")
+    def mark_segment(episode_id: str, body: MarkBody):
+        imdb, season, episode = episode_or_400(episode_id)
+        if body.type not in ("intro", "recap", "outro"):
+            raise HTTPException(400, "type must be intro, recap or outro")
+        skips.mark(imdb, season, episode, body.type, body.start, body.end)
+        return skips.segments(imdb, season, episode, None)
 
     @app.post("/jobs")
     def create_job(body: JobRequest, request: Request):
