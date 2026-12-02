@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import __version__, pipeline
+from . import __version__, pipeline, probe as media_probe
 from .config import Config
 from .jobs import JobManager, job_id_for
 
@@ -52,6 +52,15 @@ def create_app(config: Config | None = None) -> FastAPI:
             "device": config.device,
             "translation": {"model": pipeline.translation_model(config)},
         }
+
+    @app.get("/probe")
+    def probe(url: str):
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "url must be http(s)")
+        try:
+            return media_probe.probe(config, url)
+        except Exception as error:  # noqa: BLE001 - reported to the client
+            raise HTTPException(502, str(error)) from error
 
     @app.post("/jobs")
     def create_job(body: JobRequest, request: Request):
