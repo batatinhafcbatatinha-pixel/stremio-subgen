@@ -29,6 +29,7 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `GET` | `/health` | modelo, dispositivo, se a tradução está disponível |
 | `GET` | `/manifest.json`, `/subtitles/...` | addon do Stremio |
 | `GET` | `/segments/{tt:s:e}` (+ `/detect`, `/mark`) | abertura, recap e créditos |
+| `GET` | `/thumb?src=...&w=384` | quadro do preview reduzido (o servidor de streaming manda em resolução cheia) |
 | `WS` | `/party/{sala}` | assistir juntos: `join` e `state` (`paused`, `time` em ms) sincronizados entre os membros |
 
 ## Configuração (variáveis de ambiente)

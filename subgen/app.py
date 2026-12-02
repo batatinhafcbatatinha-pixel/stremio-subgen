@@ -7,11 +7,12 @@ from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import __version__, pipeline, probe as media_probe
 from .party import PartyHub
+from .thumbs import ThumbCache, nearest_width, valid_source
 from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
@@ -47,6 +48,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     jobs = JobManager(config)
     skips = SkipStore(config)
     party = PartyHub()
+    thumbs = ThumbCache(config)
     app = FastAPI(title="stremio-subgen", version=__version__)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -102,6 +104,16 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(400, "type must be intro, recap or outro")
         skips.mark(imdb, season, episode, body.type, body.start, body.end)
         return skips.segments(imdb, season, episode, None)
+
+    @app.get("/thumb")
+    def thumb(src: str, w: int | None = None):
+        if not valid_source(src):
+            raise HTTPException(400, "src must be a streaming server thumb.jpg URL")
+        try:
+            data = thumbs.get(src, nearest_width(w))
+        except Exception as error:  # noqa: BLE001 - reported to the client
+            raise HTTPException(502, str(error)) from error
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
     @app.websocket("/party/{room_name}")
     async def party_room(websocket: WebSocket, room_name: str):
