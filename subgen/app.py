@@ -19,6 +19,7 @@ from .sprites import SpriteStore
 from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
+from .human import HumanSubtitles
 
 # Stremio uses ISO 639-2 codes for subtitles.
 STREMIO_LANG = {"en": "eng", "pt-BR": "por", "pt": "por", "es": "spa", "fr": "fre", "de": "ger", "it": "ita", "ja": "jpn"}
@@ -59,6 +60,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     party = PartyHub()
     thumbs = ThumbCache(config)
     sprites = SpriteStore(config)
+    human = HumanSubtitles(config)
     app = FastAPI(title="stremio-subgen", version=__version__)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -257,6 +259,69 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/subtitles/{kind}/{stremio_id}/{extra}")
     def subtitles_extra(kind: str, stremio_id: str, extra: str, request: Request):
         return addon_subtitles(request, unquote(stremio_id), extra)
+
+    # -- Subtitles made by people (OpenSubtitles), as a second add-on -----------
+
+    def _extra(extra: str | None) -> dict[str, str]:
+        params: dict[str, str] = {}
+        if extra:
+            for pair in unquote(extra).removesuffix(".json").split("&"):
+                key, _, value = pair.partition("=")
+                params[key] = value
+        return params
+
+    def _human_list(request: Request, stremio_id: str, video_hash: str | None, size: str | None, filename: str | None):
+        base = str(request.base_url).rstrip("/")
+        size_number = int(size) if size and size.isdigit() else None
+        return human.listing(base, stremio_id, video_hash or None, size_number, filename or None, pipeline.ollama_available(config))
+
+    @app.get("/human/manifest.json")
+    def human_manifest():
+        return {
+            "id": "org.stremio.subgen.human",
+            "version": __version__,
+            "name": "Legendas (feitas por pessoas)",
+            "description": "English and Portuguese subtitles made by people (OpenSubtitles), the ones made for the file being played first. When there are no Portuguese ones, the English ones translated by the local model (same timing).",
+            "resources": ["subtitles"],
+            "types": ["movie", "series"],
+            "idPrefixes": ["tt"],
+            "catalogs": [],
+        }
+
+    def human_addon(request: Request, stremio_id: str, extra: str | None):
+        params = _extra(extra)
+        found = _human_list(request, stremio_id, params.get("videoHash"), params.get("videoSize"), params.get("filename"))
+        return JSONResponse({"subtitles": [{"id": item["id"], "url": item["url"], "lang": item["lang"]} for item in found], "cacheMaxAge": 3600})
+
+    @app.get("/human/subtitles/{kind}/{stremio_id}.json")
+    def human_subtitles(kind: str, stremio_id: str, request: Request):
+        return human_addon(request, unquote(stremio_id), None)
+
+    @app.get("/human/subtitles/{kind}/{stremio_id}/{extra}")
+    def human_subtitles_extra(kind: str, stremio_id: str, extra: str, request: Request):
+        return human_addon(request, unquote(stremio_id), extra)
+
+    # For the fork's player: labels, release names and whether it fits the file.
+    @app.get("/human/list")
+    def human_listing(request: Request, id: str, hash: str | None = None, size: str | None = None, filename: str | None = None):
+        return {"subtitles": _human_list(request, id, hash, size, filename)}
+
+    @app.get("/human/sub/{file_id}.srt")
+    def human_file(file_id: str):
+        try:
+            text = human.srt(file_id)
+        except Exception as error:  # noqa: BLE001
+            raise HTTPException(502, f"download failed: {error}") from error
+        if text is None:
+            raise HTTPException(404, "unknown subtitles")
+        return Response(text, media_type="application/x-subrip; charset=utf-8")
+
+    @app.get("/human/sub/{file_id}/pt-BR.srt")
+    def human_translated(file_id: str):
+        text = human.translated(file_id, wait=240)
+        if text is None:
+            raise HTTPException(503, "translation not ready")
+        return Response(text, media_type="application/x-subrip; charset=utf-8")
 
     if config.web_dir and os.path.isdir(config.web_dir):
         @app.get("/app")
