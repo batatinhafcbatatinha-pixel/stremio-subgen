@@ -20,6 +20,7 @@ from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
 from .human import HumanSubtitles
+from .sync import SyncStore
 
 # Stremio uses ISO 639-2 codes for subtitles.
 STREMIO_LANG = {"en": "eng", "pt-BR": "por", "pt": "por", "es": "spa", "fr": "fre", "de": "ger", "it": "ita", "ja": "jpn"}
@@ -61,6 +62,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     thumbs = ThumbCache(config)
     sprites = SpriteStore(config)
     human = HumanSubtitles(config)
+    sync = SyncStore(os.path.join(config.cache_dir, "sync"))
     app = FastAPI(title="stremio-subgen", version=__version__)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -149,6 +151,21 @@ def create_app(config: Config | None = None) -> FastAPI:
         if status is None:
             raise HTTPException(404)
         return status
+
+    @app.get("/sync/{account}")
+    def sync_get(account: str):
+        try:
+            return {"entries": sync.get(account)}
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+    @app.post("/sync/{account}")
+    async def sync_post(account: str, request: Request):
+        try:
+            body = await request.json()
+            return {"entries": sync.merge(account, body.get("changes", {}) if isinstance(body, dict) else None)}
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
     @app.get("/party/info")
     def party_info(request: Request):
