@@ -6,6 +6,11 @@ Legendas geradas por IA **a partir do áudio do próprio arquivo** que você est
 - **Tradução:** modelo local no [Ollama](https://ollama.com) (escolhe o melhor instalado, preferindo Gemma; ou `SUBGEN_TRANSLATION_MODEL`), em blocos de 20 falas com contexto, mantendo nomes, tom e gírias.
 - **Cache:** cada vídeo é processado uma vez (`~/.stremio-subgen`).
 
+Também serve:
+
+- **Legendas feitas por pessoas** (addon `/human`): busca no OpenSubtitles, SubDL, SubSource, Podnapisi, Gestdown e outras, descarta arquivos quebrados e põe as melhores primeiro. Nada é traduzido por IA: quando não existe em português, não aparece em português.
+- **Sincronização entre dispositivos** (`/sync`): as configurações que o app guarda em cada aparelho, por conta, e a mudança mais recente vence, item por item.
+
 ## Como usar
 
 ```bat
@@ -36,6 +41,8 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `GET` | `/party/info` | endereços do serviço na rede (para o convite) e se ele serve o app |
 | `POST` | `/sprites` | `{ mediaUrl, key, duration }` → monta em segundo plano folhas com os quadros do vídeo inteiro |
 | `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | andamento, índice WebVTT (`#xywh=`) e folhas 10x10 |
+| `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon de legendas feitas por pessoas (sem IA) |
+| `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
 | `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
 
 ## Configuração (variáveis de ambiente)
