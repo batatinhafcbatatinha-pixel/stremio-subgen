@@ -14,6 +14,8 @@ python -m venv .venv
 start-subgen.bat
 ```
 
+Para rodar sem janela, com um ícone perto do relógio, use `start-subgen-tray.bat`. O menu do ícone tem **Iniciar com o Windows**.
+
 O serviço sobe em `http://<IP do PC>:7861`. No fork do Stremio, o menu de legendas mostra **Gerar legenda com IA**. A TV usa o mesmo endereço pela rede local.
 
 Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest.json` em qualquer app Stremio (inclusive o oficial da TV) e as legendas já geradas aparecem lá.
@@ -30,7 +32,11 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `GET` | `/manifest.json`, `/subtitles/...` | addon do Stremio |
 | `GET` | `/segments/{tt:s:e}` (+ `/detect`, `/mark`) | abertura, recap e créditos |
 | `GET` | `/thumb?src=...&w=384` | quadro do preview reduzido (o servidor de streaming manda em resolução cheia) |
-| `WS` | `/party/{sala}` | assistir juntos: `join` e `state` (`paused`, `time` em ms) sincronizados entre os membros |
+| `WS` | `/party/{sala}` | assistir juntos: `join`, `state` (`paused`, `time` em ms), `avatar` e reações, sincronizados entre os membros |
+| `GET` | `/party/info` | endereços do serviço na rede (para o convite) e se ele serve o app |
+| `POST` | `/sprites` | `{ mediaUrl, key, duration }` → monta em segundo plano folhas com os quadros do vídeo inteiro |
+| `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | andamento, índice WebVTT (`#xywh=`) e folhas 10x10 |
+| `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
 
 ## Configuração (variáveis de ambiente)
 
@@ -43,6 +49,7 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `OLLAMA_URL` | `http://127.0.0.1:11434` |
 | `SUBGEN_FFMPEG` | ffmpeg do PATH ou o do Stremio |
 | `SUBGEN_CACHE` | `~/.stremio-subgen` |
+| `SUBGEN_WEB_DIR` | (vazio) pasta `build` do `stremio-web`; com ela, o serviço serve o app em `/app/` para os convites |
 
 ## Avisos
 

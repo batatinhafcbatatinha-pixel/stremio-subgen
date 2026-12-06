@@ -22,3 +22,6 @@ class Config:
     ffmpeg: str = field(default_factory=lambda: _env("SUBGEN_FFMPEG", ""))
     ollama_url: str = field(default_factory=lambda: _env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/"))
     ollama_model: str = field(default_factory=lambda: _env("SUBGEN_TRANSLATION_MODEL", ""))  # empty: best installed
+    # Built stremio-web (its `build` folder), served at /app/ so a watch party
+    # invite opens on any phone, PC or TV of the network. Empty: not served.
+    web_dir: str = field(default_factory=lambda: _env("SUBGEN_WEB_DIR", ""))

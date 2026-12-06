@@ -127,6 +127,64 @@ def common_segment(a: np.ndarray, b: np.ndarray, min_seconds: float, max_seconds
     return start_a * HOP_SECONDS, end_a * HOP_SECONDS, start_b * HOP_SECONDS, end_b * HOP_SECONDS, score
 
 
+def locate(reference: np.ndarray, target: np.ndarray) -> tuple[float, float] | None:
+    """Where the reference audio (a marked intro) plays inside target.
+
+    Returns (start, score) in seconds relative to target, or None when it is
+    not there.
+    """
+    size = len(reference)
+    if size < SMOOTH_FRAMES or len(target) < size:
+        return None
+    best = None
+    for lag in range(0, len(target) - size + 1):
+        score = float(_popcount(reference ^ target[lag:lag + size]).mean())
+        if best is None or score < best[1]:
+            best = (lag, score)
+    if best is None or best[1] >= MATCH_BITS:
+        return None
+    return best[0] * HOP_SECONDS, best[1]
+
+
+DARK_LEVEL = 40  # pixel value (0-255) below which a pixel counts as dark
+DARK_SHARE = 0.85  # share of dark pixels for a "black screen" frame (credits text on black)
+MIN_DARK_SECONDS = 15
+DARK_GAP_SECONDS = 3
+
+
+def dark_tail(frames: np.ndarray, fps: float = 1.0) -> float | None:
+    """Start (seconds into frames) of the dark stretch that runs to the end.
+
+    frames: (count, pixels) of 8-bit luma. Rolling credits are light text on
+    black, so most pixels stay dark; a short bright shot inside is allowed.
+    """
+    if frames.ndim != 2 or len(frames) == 0:
+        return None
+    dark = (frames < DARK_LEVEL).mean(axis=1) >= DARK_SHARE
+    runs = _runs(dark, int(DARK_GAP_SECONDS * fps))
+    if not runs:
+        return None
+    start, end = runs[-1]
+    if end < len(frames) - int(DARK_GAP_SECONDS * fps) or (end - start) / fps < MIN_DARK_SECONDS:
+        return None
+    return start / fps
+
+
+def read_frames(config: Config, url: str, start: float, seconds: float, timeout: float = 600) -> np.ndarray:
+    """Tiny grey frames (32x18, one per second) of a stretch of the video."""
+    ffmpeg = find_ffmpeg(config)
+    network = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"] if url.startswith("http") else []
+    command = [
+        ffmpeg, "-hide_banner", "-nostdin", "-v", "error", *network, "-ss", f"{max(0.0, start):.3f}", "-i", url,
+        "-t", f"{seconds:.3f}", "-an", "-sn", "-dn", "-vf", "fps=1,scale=32:18", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+    ]
+    result = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+    if result.returncode != 0 and not result.stdout:
+        raise RuntimeError("ffmpeg failed: " + result.stderr.decode("utf-8", "replace").strip()[-300:])
+    data = np.frombuffer(result.stdout, dtype=np.uint8)
+    return data[: len(data) // 576 * 576].reshape(-1, 576)
+
+
 def read_audio(config: Config, url: str, start: float | None, seconds: float, timeout: float = 600) -> np.ndarray:
     ffmpeg = find_ffmpeg(config)
     network = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"] if url.startswith("http") else []
@@ -279,6 +337,53 @@ class SkipStore:
         if segment:
             marks.append(segment)
         self._update(imdb, season, episode, marks=marks)
+        if segment:
+            try:
+                self.propagate_marks(imdb, season)
+            except Exception:  # noqa: BLE001 - the mark itself is saved
+                pass
+
+    def propagate_marks(self, imdb: str, season: int) -> int:
+        """Find each manually marked stretch in the season's other episodes.
+
+        Uses the audio of the mark as a reference; an episode that has its
+        own manual mark of that kind keeps it. Returns how many were found.
+        """
+        folder = self._season_dir(imdb, season)
+        prints: dict[int, dict] = {}
+        for name in os.listdir(folder):
+            match = re.match(r"e(\d+)\.npz$", name)
+            if match:
+                data = self._load_fp(os.path.join(folder, name))
+                if data is not None:
+                    prints[int(match.group(1))] = data
+        found = 0
+        for source, source_fp in prints.items():
+            for mark in self.episode(imdb, season, source).get("marks") or []:
+                if mark["type"] not in ("intro", "recap", "outro") or mark.get("end") is None:
+                    continue
+                section = "tail" if mark["type"] == "outro" else "head"
+                offset = float(source_fp["tail_start"][0]) if section == "tail" else 0.0
+                first = int((mark["start"] / 1000 - offset) / HOP_SECONDS)
+                last = int((mark["end"] / 1000 - offset) / HOP_SECONDS)
+                reference = source_fp[section][max(0, first):max(0, last)]
+                length_ms = mark["end"] - mark["start"]
+                for target, target_fp in prints.items():
+                    if target == source:
+                        continue
+                    data = self.episode(imdb, season, target)
+                    if any(m["type"] == mark["type"] for m in data.get("marks") or []):
+                        continue
+                    hit = locate(reference, target_fp[section])
+                    if hit is None:
+                        continue
+                    target_offset = float(target_fp["tail_start"][0]) if section == "tail" else 0.0
+                    start_ms = (target_offset + hit[0]) * 1000
+                    segment = _segment(mark["type"], start_ms, start_ms + length_ms, "manual-match", round(1 - hit[1] / 32, 2))
+                    detected = [s for s in data.get("detected") or [] if s["type"] != mark["type"]] + [segment]
+                    self._update(imdb, season, target, detected=detected)
+                    found += 1
+        return found
 
     def detect(self, request: DetectRequest) -> str:
         key = f"{request.imdb}:{request.season}:{request.episode}"
@@ -329,6 +434,19 @@ class SkipStore:
         return result[:3]
 
     def _run(self, request: DetectRequest) -> None:
+        self._match(request)
+        # Manual marks of other episodes win over plain fingerprint matches.
+        self.propagate_marks(request.imdb, request.season)
+        data = self.episode(request.imdb, request.season, request.episode)
+        has_outro = any(s["type"] == "outro" for s in (data.get("marks") or []) + (data.get("detected") or []))
+        if not has_outro and request.duration and request.duration > TAIL_SECONDS:
+            start = request.duration - TAIL_SECONDS
+            dark = dark_tail(read_frames(self.config, request.url, start, TAIL_SECONDS))
+            if dark is not None:
+                segment = _segment("outro", (start + dark) * 1000, request.duration * 1000, "blackscreen", 0.6)
+                self._update(request.imdb, request.season, request.episode, detected=(data.get("detected") or []) + [segment])
+
+    def _match(self, request: DetectRequest) -> None:
         mine = self._fingerprint_episode(request)
         self._update(request.imdb, request.season, request.episode, fingerprint=True)
         for other_episode, other in self._others(request):

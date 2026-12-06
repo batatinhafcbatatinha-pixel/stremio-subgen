@@ -7,12 +7,15 @@ from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, pipeline, probe as media_probe
+from . import network
 from .party import PartyHub
 from .thumbs import ThumbCache, nearest_width, valid_source
+from .sprites import SpriteStore
 from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
@@ -37,6 +40,12 @@ class DetectBody(BaseModel):
     duration: int | None = None  # ms
 
 
+class SpriteBody(BaseModel):
+    mediaUrl: str
+    key: str
+    duration: float
+
+
 class MarkBody(BaseModel):
     type: str
     start: int | None = None  # ms; null clears
@@ -49,6 +58,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     skips = SkipStore(config)
     party = PartyHub()
     thumbs = ThumbCache(config)
+    sprites = SpriteStore(config)
     app = FastAPI(title="stremio-subgen", version=__version__)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -115,6 +125,35 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(502, str(error)) from error
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
+    @app.post("/sprites")
+    def sprites_start(body: SpriteBody):
+        if not body.mediaUrl.startswith(("http://", "https://")) or not (0 < body.duration < 24 * 3600):
+            raise HTTPException(400, "mediaUrl must be http(s) and duration in seconds")
+        return sprites.start(body.mediaUrl, body.key, body.duration)
+
+    @app.get("/sprites/{key_id}/{name}")
+    def sprites_file(key_id: str, name: str):
+        if not key_id.isalnum() or not (name == "sprites.vtt" or (name.endswith(".jpg") and name[:-4].isdigit())):
+            raise HTTPException(404)
+        path = os.path.join(sprites.folder(key_id), name)
+        if not os.path.isfile(path):
+            raise HTTPException(404)
+        kind = "text/vtt" if name.endswith(".vtt") else "image/jpeg"
+        return FileResponse(path, media_type=kind, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/sprites/{key_id}")
+    def sprites_status(key_id: str):
+        status = sprites.status(key_id) if key_id.isalnum() else None
+        if status is None:
+            raise HTTPException(404)
+        return status
+
+    @app.get("/party/info")
+    def party_info(request: Request):
+        """Addresses other devices can use to reach this service, and whether it serves the app."""
+        port = request.url.port or config.port
+        return {"urls": [f"http://{address}:{port}" for address in network.lan_addresses()], "app": bool(config.web_dir)}
+
     @app.websocket("/party/{room_name}")
     async def party_room(websocket: WebSocket, room_name: str):
         if not party.valid_room(room_name):
@@ -130,7 +169,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             await websocket.close(code=4400)
             return
         try:
-            room, member = await party.join(room_name, str(hello.get("name") or ""), hello.get("media"), websocket.send_json)
+            room, member = await party.join(room_name, str(hello.get("name") or ""), hello.get("media"), websocket.send_json, hello.get("avatar"))
         except ValueError as error:
             await websocket.send_json({"type": "error", "message": str(error)})
             await websocket.close()
@@ -138,8 +177,14 @@ def create_app(config: Config | None = None) -> FastAPI:
         try:
             while True:
                 message = await websocket.receive_json()
-                if isinstance(message, dict) and message.get("type") == "state":
+                if not isinstance(message, dict):
+                    continue
+                if message.get("type") == "state":
                     await party.update(room, member, message)
+                elif message.get("type") == "emote":
+                    await party.emote(room, member, message)
+                elif message.get("type") == "avatar":
+                    await party.set_avatar(room, member, message)
         except (WebSocketDisconnect, RuntimeError, ValueError):
             pass
         finally:
@@ -212,5 +257,12 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/subtitles/{kind}/{stremio_id}/{extra}")
     def subtitles_extra(kind: str, stremio_id: str, extra: str, request: Request):
         return addon_subtitles(request, unquote(stremio_id), extra)
+
+    if config.web_dir and os.path.isdir(config.web_dir):
+        @app.get("/app")
+        def app_root():
+            return RedirectResponse("/app/")
+
+        app.mount("/app", StaticFiles(directory=config.web_dir, html=True), name="app")
 
     return app

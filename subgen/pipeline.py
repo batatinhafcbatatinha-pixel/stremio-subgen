@@ -41,6 +41,7 @@ def find_ffmpeg(config: Config) -> str:
         config.ffmpeg,
         shutil.which("ffmpeg"),
         os.path.expandvars(r"%LOCALAPPDATA%\Programs\Stremio\ffmpeg.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Programs\Stremio Fork\ffmpeg.exe"),
     ]
     for candidate in candidates:
         if candidate and os.path.isfile(candidate):

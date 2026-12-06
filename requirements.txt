@@ -2,6 +2,9 @@ faster-whisper>=1.1
 fastapi>=0.110
 uvicorn[standard]>=0.29
 requests>=2.31
+# Tray app (subgen.tray)
+pystray>=0.19
+Pillow>=10
 # GPU (NVIDIA) runtime libraries for faster-whisper / CTranslate2
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*
