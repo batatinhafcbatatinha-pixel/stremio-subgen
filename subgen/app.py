@@ -273,7 +273,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     def _human_list(request: Request, stremio_id: str, video_hash: str | None, size: str | None, filename: str | None):
         base = str(request.base_url).rstrip("/")
         size_number = int(size) if size and size.isdigit() else None
-        return human.listing(base, stremio_id, video_hash or None, size_number, filename or None, pipeline.ollama_available(config))
+        return human.listing(base, stremio_id, video_hash or None, size_number, filename or None)
 
     @app.get("/human/manifest.json")
     def human_manifest():
@@ -281,7 +281,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             "id": "org.stremio.subgen.human",
             "version": __version__,
             "name": "Legendas (feitas por pessoas)",
-            "description": "English and Portuguese subtitles made by people (OpenSubtitles), the ones made for the file being played first. When there are no Portuguese ones, the English ones translated by the local model (same timing).",
+            "description": "English and Portuguese subtitles made by people, from OpenSubtitles, SubDL, SubSource, Addic7ed, YIFY, TVsubtitles and Subtitulamos. The ones made for the file being played come first, then the closest release.",
             "resources": ["subtitles"],
             "types": ["movie", "series"],
             "idPrefixes": ["tt"],
@@ -306,21 +306,14 @@ def create_app(config: Config | None = None) -> FastAPI:
     def human_listing(request: Request, id: str, hash: str | None = None, size: str | None = None, filename: str | None = None):
         return {"subtitles": _human_list(request, id, hash, size, filename)}
 
-    @app.get("/human/sub/{file_id}.srt")
-    def human_file(file_id: str):
+    @app.get("/human/sub/{key}.srt")
+    def human_file(key: str):
         try:
-            text = human.srt(file_id)
+            text = human.srt(key)
         except Exception as error:  # noqa: BLE001
             raise HTTPException(502, f"download failed: {error}") from error
         if text is None:
             raise HTTPException(404, "unknown subtitles")
-        return Response(text, media_type="application/x-subrip; charset=utf-8")
-
-    @app.get("/human/sub/{file_id}/pt-BR.srt")
-    def human_translated(file_id: str):
-        text = human.translated(file_id, wait=240)
-        if text is None:
-            raise HTTPException(503, "translation not ready")
         return Response(text, media_type="application/x-subrip; charset=utf-8")
 
     if config.web_dir and os.path.isdir(config.web_dir):

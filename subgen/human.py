@@ -1,58 +1,44 @@
-"""Subtitles made by people (no AI transcription), as a Stremio add-on.
+"""Subtitles made by people (no AI anywhere), as a Stremio add-on.
 
-Searches OpenSubtitles (its key-free REST API) for English and Portuguese and
-picks, per language, the subtitles that fit the file being played:
+Searches every source in ``sources.py`` at once (OpenSubtitles, SubDL,
+SubSource, Addic7ed via Gestdown, YIFY, TVsubtitles, Subtitulamos) for English
+and Portuguese and picks, per language, the subtitles that fit the file being
+played:
 
 1. made for this exact file (OpenSubtitles hash of the video, sent by Stremio
    as ``videoHash``): right timing from start to end;
 2. otherwise the release whose name is closest to the file name (same group,
    source and resolution usually means the same cut);
 3. the web app then aligns what is left to the audio (its subtitle sync).
-
-When nobody made Portuguese subtitles (e.g. Anthony Bourdain: No Reservations),
-the best English ones are translated by the local model: the timing still comes
-from the people's subtitles; only the words are translated.
 """
 
 from __future__ import annotations
 
-import gzip
 import math
 import os
 import re
-import threading
 import time
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, wait
 from difflib import SequenceMatcher
 
 import requests
 
 from .config import Config
-from .pipeline import Cue, to_srt, translate_cues
+from .pipeline import Cue, to_srt
+from .sources import SOURCES, Candidate, Query, decode, unpack
 
-API = "https://rest.opensubtitles.org"
-USER_AGENT = "TemporaryUserAgent"
-# OpenSubtitles language ids -> Stremio (ISO 639-2) and labels.
+# Source language ids -> Stremio (ISO 639-2) and labels.
 LANGUAGES = {"eng": ("eng", "English"), "pob": ("por", "Português (Brasil)"), "por": ("por", "Português")}
-PER_LANGUAGE = 3
+PER_LANGUAGE = 5
+SPARE = 3  # per language, in case some files do not open
+PREFETCH_WAIT = 10  # seconds
 SEARCH_TTL = 6 * 3600
-TRANSLATED = "pt-BR"
+SOURCE_WAIT = 25  # seconds; a slow source is left out of this answer
+CINEMETA = "https://v3-cinemeta.strem.io/meta"
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 # Words of a release name that say which cut/encode it is.
-_KNOWN = re.compile(r"^(\d{3,4}p|web|webrip|webdl|dl|bluray|bdrip|brrip|hdtv|dvdrip|remux|x264|x265|h264|h265|hevc|amzn|nf|dsnp|hmax|atvp|hulu|proper|repack|extended|uncut|imax)$")
-
-
-@dataclass
-class Found:
-    file_id: str
-    lang: str  # OpenSubtitles id: eng, pob, por
-    release: str
-    download: str
-    encoding: str | None
-    downloads: int
-    hash_match: bool
-    score: float = 0.0
+_KNOWN = re.compile(r"^(\d{3,4}p|web|webrip|webdl|dl|bluray|bdrip|brrip|hdtv|dvdrip|remux|x264|x265|h264|h265|hevc|xvid|amzn|nf|dsnp|hmax|atvp|hulu|proper|repack|extended|uncut|imax)$")
 
 
 def parse_id(stremio_id: str) -> tuple[str, int | None, int | None] | None:
@@ -61,7 +47,7 @@ def parse_id(stremio_id: str) -> tuple[str, int | None, int | None] | None:
         return None
     season = int(parts[1]) if len(parts) > 2 and parts[1].isdigit() else None
     episode = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
-    return parts[0][2:].zfill(7), season, episode
+    return parts[0], season, episode
 
 
 def _tokens(name: str) -> list[str]:
@@ -90,18 +76,59 @@ def similarity(filename: str | None, release: str) -> float:
     return 0.4 * text + 0.35 * known + 0.25 * group
 
 
-def rank(found: list[Found], filename: str | None) -> list[Found]:
+def rank(found: list[Candidate], filename: str | None) -> list[Candidate]:
     for item in found:
         item.score = (1000.0 if item.hash_match else 0.0) + 100.0 * similarity(filename, item.release) + math.log10(1 + item.downloads)
     return sorted(found, key=lambda item: -item.score)
 
 
-# Lines OpenSubtitles and fansub sites add to the file (ads, credits with links).
-_AD = re.compile(r"osdb\.link|opensubtitles|www\.|https?://|\.(com|org|net|link)\b|advertise your product|support us and become vip|subtitles by|legendas?:\s|sincroniza(do|ção)\s*:?|downloaded from", re.IGNORECASE)
+# Lines sites add to the file (ads, credits with links).
+_AD = re.compile(r"osdb\.link|opensubtitles|subdl\.com|subsource|addic7ed|tvsubtitles|yifysubtitles|subtitulamos|www\.|https?://"
+                 r"|\.(com|org|net|link|tv)\b|advertise your product|support us and become vip|subtitles by|legendas?:\s"
+                 r"|sincroniza(do|ção)\s*:?|downloaded from", re.IGNORECASE)
 
 
 def is_ad(text: str) -> bool:
     return _AD.search(text) is not None
+
+
+def _ass_time(value: str) -> float:
+    hours, minutes, seconds = value.strip().split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def parse_ass(text: str) -> list[Cue]:
+    """Dialogue lines of an ASS/SSA file (styles and drawing codes dropped)."""
+    cues = []
+    columns: list[str] | None = None
+    in_events = False
+    for line in text.replace("﻿", "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_events = stripped.lower() == "[events]"
+            continue
+        if not in_events:
+            continue
+        lower = stripped.lower()
+        if lower.startswith("format:"):
+            columns = [column.strip().lower() for column in stripped[7:].split(",")]
+        elif lower.startswith("dialogue:") and columns:
+            row = dict(zip(columns, stripped[9:].split(",", len(columns) - 1)))
+            body = re.sub(r"\{[^}]*\}", "", row.get("text", ""))
+            body = body.replace(r"\N", "\n").replace(r"\n", "\n").replace(r"\h", " ").strip()
+            try:
+                start, end = _ass_time(row["start"]), _ass_time(row["end"])
+            except (KeyError, ValueError):
+                continue
+            if body and not is_ad(body):
+                cues.append(Cue(start, end, body))
+    return sorted(cues, key=lambda cue: cue.start)
+
+
+def parse_any(text: str) -> list[Cue]:
+    if re.search(r"^\[events\]", text, re.IGNORECASE | re.MULTILINE):
+        return parse_ass(text)
+    return parse_srt(text)
 
 
 def parse_srt(text: str) -> list[Cue]:
@@ -123,176 +150,137 @@ def parse_srt(text: str) -> list[Cue]:
 
 
 class HumanSubtitles:
-    def __init__(self, config: Config, session: requests.Session | None = None):
+    def __init__(self, config: Config, session: requests.Session | None = None, sources=None):
         self.config = config
         self.http = session or requests.Session()
-        self.http.headers["User-Agent"] = USER_AGENT
+        self.sources = sources if sources is not None else SOURCES
         self.dir = os.path.join(config.cache_dir, "human")
         os.makedirs(self.dir, exist_ok=True)
-        self._searches: dict[str, tuple[float, list[dict]]] = {}
-        self._known: dict[str, Found] = {}
-        self._translations: dict[str, threading.Thread] = {}
-        self._lock = threading.Lock()
+        self._searches: dict[str, tuple[float, list[Candidate]]] = {}
+        self._known: dict[str, tuple[Candidate, int | None, int | None]] = {}
+        self._meta: dict[str, tuple[str | None, int | None]] = {}
+        self._broken: set[str] = set()
+        self._pool = ThreadPoolExecutor(max_workers=8)
 
-    # -- OpenSubtitles -------------------------------------------------------
+    # -- Title and year (the sources search by name) ----------------------------
 
-    def _search(self, path: str) -> list[dict]:
-        cached = self._searches.get(path)
+    def meta(self, imdb: str, series: bool) -> tuple[str | None, int | None]:
+        if imdb not in self._meta:
+            name, year = None, None
+            try:
+                response = self.http.get(f"{CINEMETA}/{'series' if series else 'movie'}/{imdb}.json", timeout=15)
+                data = response.json().get("meta") or {}
+                name = data.get("name")
+                found = re.search(r"\d{4}", str(data.get("year") or data.get("releaseInfo") or ""))
+                year = int(found.group(0)) if found else None
+            except (requests.RequestException, ValueError):
+                pass
+            self._meta[imdb] = (name, year)
+        return self._meta[imdb]
+
+    # -- Search ---------------------------------------------------------------
+
+    def _from_source(self, name: str, query: Query) -> list[Candidate]:
+        key = f"{name}|{query.imdb}|{query.season}|{query.episode}|{query.video_hash if name == 'OpenSubtitles' else ''}"
+        cached = self._searches.get(key)
         if cached and time.time() - cached[0] < SEARCH_TTL:
             return cached[1]
         try:
-            response = self.http.get(f"{API}/search/{path}", timeout=20)
-            response.raise_for_status()
-            data = response.json()
-            result = data if isinstance(data, list) else []
-        except (requests.RequestException, ValueError):
+            found = self.sources[name](self.http, query)
+        except Exception as error:  # noqa: BLE001 - one broken source must not hide the others
+            print(f"[human] {name}: {error}")
             return []
-        self._searches[path] = (time.time(), result)
-        return result
+        self._searches[key] = (time.time(), found)
+        return found
 
-    def search(self, stremio_id: str, video_hash: str | None = None, size: int | None = None, filename: str | None = None) -> list[Found]:
+    def search(self, stremio_id: str, video_hash: str | None = None, size: int | None = None, filename: str | None = None) -> list[Candidate]:
         parsed = parse_id(stremio_id)
         if parsed is None:
             return []
         imdb, season, episode = parsed
-        found: dict[str, Found] = {}
-
-        def add(rows: list[dict], by_hash: bool) -> None:
-            for row in rows:
-                file_id, lang, link = row.get("IDSubtitleFile"), row.get("SubLanguageID"), row.get("SubDownloadLink")
-                if not file_id or lang not in LANGUAGES or not link or row.get("SubFormat", "srt").lower() != "srt":
-                    continue
-                if season is not None and (str(row.get("SeriesSeason")) != str(season) or str(row.get("SeriesEpisode")) != str(episode)):
-                    continue
-                hash_match = by_hash or (video_hash is not None and row.get("MovieHash") == video_hash)
-                if file_id in found:
-                    found[file_id].hash_match |= hash_match
-                    continue
-                found[file_id] = Found(
-                    file_id=str(file_id), lang=lang, release=row.get("MovieReleaseName") or row.get("SubFileName") or "",
-                    download=link, encoding=row.get("SubEncoding"), downloads=int(row.get("SubDownloadsCnt") or 0), hash_match=hash_match,
-                )
-
-        # One language per query (the API refuses lists).
-        for language in LANGUAGES:
-            if video_hash and size:
-                add(self._search(f"moviebytesize-{size}/moviehash-{video_hash}/sublanguageid-{language}"), True)
-            if season is not None:
-                add(self._search(f"episode-{episode}/imdbid-{imdb}/season-{season}/sublanguageid-{language}"), False)
-            else:
-                add(self._search(f"imdbid-{imdb}/sublanguageid-{language}"), False)
-        ranked = rank(list(found.values()), filename)
-        best: list[Found] = []
+        title, year = self.meta(imdb, season is not None)
+        query = Query(imdb, season, episode, title, year, video_hash, size, filename)
+        futures = [self._pool.submit(self._from_source, name, query) for name in self.sources]
+        done, _ = wait(futures, timeout=SOURCE_WAIT)
+        found: list[Candidate] = []
+        for future in done:
+            found.extend(future.result())
+        ranked = rank(found, filename)
+        best: list[Candidate] = []
         for lang in LANGUAGES:
-            best.extend([item for item in ranked if item.lang == lang][:PER_LANGUAGE])
+            # The same release from several sites is usually the same file: once.
+            seen: set[str] = set()
+            picked = []
+            for item in ranked:
+                release = " ".join(_tokens(item.release))
+                if item.lang != lang or item.key in self._broken or release in seen:
+                    continue
+                seen.add(release)
+                picked.append(item)
+                if len(picked) == PER_LANGUAGE + SPARE:
+                    break
+            best.extend(picked)
         for item in best:
-            self._known[item.file_id] = item
-        return best
+            self._known[item.key] = (item, season, episode)
+        # Downloaded now, a few spares included: choosing one is then instant,
+        # and files that do not open (unreadable archive, empty) never reach
+        # the menu. A slow download stays listed (fetched when chosen).
+        downloads = [self._pool.submit(self._prefetch, item.key) for item in best]
+        wait(downloads, timeout=PREFETCH_WAIT)
+        result = []
+        for lang in LANGUAGES:
+            result.extend([item for item in best if item.lang == lang and item.key not in self._broken][:PER_LANGUAGE])
+        return result
 
-    # -- Files -----------------------------------------------------------------
+    def _prefetch(self, key: str) -> None:
+        try:
+            if self.srt(key) is None:
+                self._broken.add(key)
+        except Exception:  # noqa: BLE001
+            self._broken.add(key)
 
-    def _path(self, file_id: str, suffix: str = "") -> str:
-        return os.path.join(self.dir, f"{re.sub(r'[^0-9A-Za-z_-]', '', file_id)}{suffix}.srt")
+    # -- Files ------------------------------------------------------------------
 
-    def srt(self, file_id: str) -> str | None:
-        """The subtitles as UTF-8 SRT (downloaded once, then from disk)."""
-        path = self._path(file_id)
+    def _path(self, key: str) -> str:
+        return os.path.join(self.dir, f"{re.sub(r'[^0-9A-Za-z_-]', '', key)}.srt")
+
+    def srt(self, key: str) -> str | None:
+        """The subtitles as UTF-8 SRT without ads (downloaded once, then from disk)."""
+        path = self._path(key)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as handle:
                 return handle.read()
-        item = self._known.get(file_id)
-        if item is None:
+        known = self._known.get(key)
+        if known is None:
             return None
-        response = self.http.get(item.download, timeout=30)
+        item, season, episode = known
+        response = self.http.get(item.download_url(), headers=item.headers, timeout=30)
         response.raise_for_status()
-        raw = response.content
-        try:
-            raw = gzip.decompress(raw)
-        except OSError:
-            pass  # not compressed
-        text = None
-        for encoding in [item.encoding, "utf-8", "cp1252", "latin-1"]:
-            if not encoding:
-                continue
-            try:
-                text = raw.decode(encoding)
-                break
-            except (LookupError, UnicodeDecodeError):
-                continue
-        if text is None:
+        raw = unpack(response.content, season, episode)
+        text = decode(raw, item.encoding) if raw else None
+        if not text:
             return None
-        cues = parse_srt(text)
-        text = to_srt(cues) if cues else text
+        cues = parse_any(text)
+        if not cues:
+            return None
+        text = to_srt(cues)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)
         return text
 
-    # -- Portuguese from English ---------------------------------------------------
+    # -- Add-on answer ------------------------------------------------------------
 
-    def translated(self, file_id: str, wait: float = 0.0) -> str | None:
-        """Portuguese translation of English subtitles (timing kept). Starts
-        it if needed; waits up to `wait` seconds for it."""
-        path = self._path(file_id, f".{TRANSLATED}")
-        if not os.path.exists(path):
-            self.start_translation(file_id)
-            thread = self._translations.get(file_id)
-            if thread is not None and wait > 0:
-                thread.join(wait)
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as handle:
-                return handle.read()
-        return None
-
-    def start_translation(self, file_id: str) -> None:
-        if os.path.exists(self._path(file_id, f".{TRANSLATED}")):
-            return
-        with self._lock:
-            running = self._translations.get(file_id)
-            if running is not None and running.is_alive():
-                return
-
-            def work() -> None:
-                try:
-                    text = self.srt(file_id)
-                    if not text:
-                        return
-                    cues = translate_cues(self.config, parse_srt(text), TRANSLATED, lambda *_: None)
-                    with open(self._path(file_id, f".{TRANSLATED}"), "w", encoding="utf-8") as handle:
-                        handle.write(to_srt(cues))
-                except Exception as error:  # noqa: BLE001 - logged, the add-on keeps the English ones
-                    print(f"[human] translation of {file_id} failed: {error}")
-
-            thread = threading.Thread(target=work, daemon=True)
-            self._translations[file_id] = thread
-            thread.start()
-
-    # -- Add-on answer -------------------------------------------------------------
-
-    def listing(self, base: str, stremio_id: str, video_hash: str | None, size: int | None, filename: str | None, can_translate: bool) -> list[dict]:
-        found = self.search(stremio_id, video_hash, size, filename)
+    def listing(self, base: str, stremio_id: str, video_hash: str | None, size: int | None, filename: str | None) -> list[dict]:
         result = []
-        for item in found:
+        for item in self.search(stremio_id, video_hash, size, filename):
             stremio_lang, label = LANGUAGES[item.lang]
             result.append({
-                "id": f"human-{item.file_id}",
-                "url": f"{base}/human/sub/{item.file_id}.srt",
+                "id": f"human-{item.key}",
+                "url": f"{base}/human/sub/{item.key}.srt",
                 "lang": stremio_lang,
-                "label": label,
+                "label": f"{label} · {item.source}",
+                "source": item.source,
                 "release": item.release,
                 "exact": item.hash_match,
-            })
-        has_portuguese = any(item.lang in ("pob", "por") for item in found)
-        english = [item for item in found if item.lang == "eng"]
-        if not has_portuguese and english and can_translate:
-            source = english[0]
-            self.start_translation(source.file_id)
-            result.append({
-                "id": f"human-{source.file_id}-{TRANSLATED}",
-                "url": f"{base}/human/sub/{source.file_id}/{TRANSLATED}.srt",
-                "lang": "por",
-                "label": "Português (Brasil) · traduzida da legenda em inglês",
-                "release": source.release,
-                "exact": source.hash_match,
-                "translated": True,
             })
         return result
