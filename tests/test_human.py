@@ -98,3 +98,37 @@ def test_exact_file_first_broken_left_out_and_ads_removed(tmp_path):
     assert portuguese[0]["label"] == "Português (Brasil) · OpenSubtitles"
     cues = parse_srt(human.srt("os-2"))
     assert [cue.text for cue in cues] == ["Olá"] and cues[0].start == 3.5
+
+
+def test_legendei_post_fits_title_episode_and_year():
+    from subgen.sources import legendei_fits
+    series = Query("tt1", 3, 1, "The Bear", 2022)
+    assert legendei_fits("The Bear S03E01 1080p WEB H264 SuccessfulCrab", series)
+    assert not legendei_fits("The Bear S03E02 1080p WEB", series)
+    assert not legendei_fits("The Bears S03E01 1080p", series)
+    movie = Query("tt2", None, None, "Oppenheimer", 2023)
+    assert legendei_fits("Oppenheimer 2023 1080p Bluray", movie)
+    assert not legendei_fits("Oppenheimer 1985 DVDRip", movie)
+    assert not legendei_fits("Oppenheimer S01E01 720p", movie)
+
+
+def test_bsplayer_needs_the_hash_and_reads_items():
+    from subgen import sources
+
+    assert sources.bsplayer(None, Query("tt1", None, None, "X", 2004)) == []
+    answers = {
+        "logIn": "<return><result><status>OK</status></result><data>tok</data></return>",
+        "searchSubtitles": ("<return><result><status>OK</status></result><data>"
+                            "<item><subID>7</subID><subLang>por</subLang><subName>Night.Watch.2004.srt</subName>"
+                            "<subDownloadLink>http://download.bsplayer-subtitles.com/download/file/x</subDownloadLink></item>"
+                            "<item><subID>8</subID><subLang>rus</subLang><subName>a.srt</subName>"
+                            "<subDownloadLink>http://d/y</subDownloadLink></item></data></return>"),
+        "logOut": "<return/>",
+    }
+    original = sources._bsplayer_call
+    sources._bsplayer_call = lambda http, url, name, params: answers[name]
+    try:
+        found = sources.bsplayer(None, Query("tt0403358", None, None, "Night Watch", 2004, "09a2c497663259cb", 733589504))
+    finally:
+        sources._bsplayer_call = original
+    assert [(c.lang, c.release, c.hash_match) for c in found] == [("por", "Night.Watch.2004", True)]

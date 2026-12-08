@@ -8,7 +8,7 @@ Legendas geradas por IA **a partir do áudio do próprio arquivo** que você est
 
 Também serve:
 
-- **Legendas feitas por pessoas** (addon `/human`): busca no OpenSubtitles, SubDL, SubSource, Podnapisi, Gestdown e outras, descarta arquivos quebrados e põe as melhores primeiro. Nada é traduzido por IA: quando não existe em português, não aparece em português.
+- **Legendas feitas por pessoas** (addon `/human`): busca no OpenSubtitles, SubDL, SubSource, Addic7ed (Gestdown), YIFY, TVsubtitles, Subtitulamos, BSPlayer (pelo hash do arquivo) e Legendei (português do Brasil), descarta arquivos quebrados e põe as melhores primeiro. Nada é traduzido por IA: quando não existe em português, não aparece em português.
 - **Sincronização entre dispositivos** (`/sync`): as configurações que o app guarda em cada aparelho, por conta, e a mudança mais recente vence, item por item.
 
 ## Como usar

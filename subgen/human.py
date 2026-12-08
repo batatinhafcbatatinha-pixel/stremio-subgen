@@ -181,7 +181,7 @@ class HumanSubtitles:
     # -- Search ---------------------------------------------------------------
 
     def _from_source(self, name: str, query: Query) -> list[Candidate]:
-        key = f"{name}|{query.imdb}|{query.season}|{query.episode}|{query.video_hash if name == 'OpenSubtitles' else ''}"
+        key = f"{name}|{query.imdb}|{query.season}|{query.episode}|{query.video_hash if name in ('OpenSubtitles', 'BSPlayer') else ''}"
         cached = self._searches.get(key)
         if cached and time.time() - cached[0] < SEARCH_TTL:
             return cached[1]

@@ -322,7 +322,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             "id": "org.stremio.subgen.human",
             "version": __version__,
             "name": "Legendas (feitas por pessoas)",
-            "description": "English and Portuguese subtitles made by people, from OpenSubtitles, SubDL, SubSource, Addic7ed, YIFY, TVsubtitles and Subtitulamos. The ones made for the file being played come first, then the closest release.",
+            "description": "English and Portuguese subtitles made by people, from OpenSubtitles, SubDL, SubSource, Addic7ed, YIFY, TVsubtitles, Subtitulamos, BSPlayer and Legendei. The ones made for the file being played come first, then the closest release.",
             "resources": ["subtitles"],
             "types": ["movie", "series"],
             "idPrefixes": ["tt"],

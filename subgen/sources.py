@@ -16,9 +16,13 @@ Sources and what each covers:
 * YIFY Subtitles: movies.
 * TVsubtitles: series.
 * Subtitulamos: series, English only (Spanish site).
+* BSPlayer: by the file's hash only (exact file), English and Portuguese.
+* Legendei: Brazilian Portuguese, by release name (movies and episodes).
 
-Not used: Podnapisi (the domain no longer resolves) and Kitsunekko (Japanese
-only).
+Not used: Podnapisi and My-Subs (the sites do not answer), Kitsunekko
+(Japanese only), Pipocas, Legendas.net and LegendasDivx (account needed),
+SubtitleCat (machine translations) and Subtitld (online videos, not films).
+BSPlayer's protocol follows the Bazarr+ provider catalog (LavX, MIT).
 """
 
 from __future__ import annotations
@@ -530,6 +534,122 @@ def subtitulamos(http: requests.Session, q: Query) -> list[Candidate]:
     return result
 
 
+# ---------------------------------------------------------------------------
+# BSPlayer, by the file's hash (a SOAP API without account)
+
+BSPLAYER_NS = "http://api.bsplayer-subtitles.com/v1.php"
+BSPLAYER_HOSTS = ("s1", "s2", "s3", "s4", "s5", "s101", "s102", "s103")
+BSPLAYER_HEADERS = {"User-Agent": "BSPlayer/2.x (1022.12360)", "Content-Type": "text/xml; charset=utf-8"}
+BSPLAYER_LANGUAGES = {"eng": "eng", "pob": "pob", "por": "por"}
+
+
+def _bsplayer_call(http: requests.Session, url: str, name: str, params: str) -> str:
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" '
+        'xmlns:SOAP-ENC="http://schemas.xmlsoap.org/soap/encoding/" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+        'xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+        f'xmlns:ns1="{BSPLAYER_NS}">'
+        '<SOAP-ENV:Body SOAP-ENV:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+        f"<ns1:{name}>{params}</ns1:{name}></SOAP-ENV:Body></SOAP-ENV:Envelope>"
+    )
+    response = http.post(url, data=body.encode(), headers={**BSPLAYER_HEADERS, "SOAPAction": f'"{BSPLAYER_NS}#{name}"'}, timeout=TIMEOUT)
+    response.raise_for_status()
+    return response.text
+
+
+def _xml_value(block: str, tag: str) -> str:
+    found = re.search(rf"<{tag}[^>]*>([^<]*)</{tag}>", block)
+    return unescape(found.group(1)).strip() if found else ""
+
+
+def bsplayer(http: requests.Session, q: Query) -> list[Candidate]:
+    if not q.video_hash or not q.size:
+        return []
+    url = token = None
+    for host in BSPLAYER_HOSTS:
+        candidate = f"http://{host}.api.bsplayer-subtitles.com/v1.php"
+        try:
+            answer = _bsplayer_call(http, candidate, "logIn", "<username></username><password></password><AppID>BSPlayer v2.67</AppID>")
+        except requests.RequestException:
+            continue
+        if _xml_value(answer, "status").upper() == "OK" and _xml_value(answer, "data"):
+            url, token = candidate, _xml_value(answer, "data")
+            break
+    if token is None:
+        return []
+    try:
+        params = (f"<handle>{token}</handle><movieHash>{q.video_hash}</movieHash><movieSize>{q.size}</movieSize>"
+                  f"<languageId>eng,pob,por</languageId><imdbId>{q.imdb.removeprefix('tt')}</imdbId>")
+        answer = _bsplayer_call(http, url, "searchSubtitles", params)
+    finally:
+        try:
+            _bsplayer_call(http, url, "logOut", f"<handle>{token}</handle>")
+        except requests.RequestException:
+            pass
+    result = []
+    for item in re.findall(r"<item[^>]*>(.*?)</item>", answer, re.S):
+        sub_id, link = _xml_value(item, "subID"), _xml_value(item, "subDownloadLink")
+        lang = BSPLAYER_LANGUAGES.get(_xml_value(item, "subLang").lower())
+        if not sub_id or sub_id == "0" or not link or lang is None:
+            continue
+        release = _xml_value(item, "subName") or f"BSPlayer {sub_id}"
+        result.append(Candidate("BSPlayer", f"bsp-{sub_id}", lang, re.sub(r"\.(srt|sub|ssa|ass)$", "", release, flags=re.I),
+                                hash_match=True, url=link, headers={"User-Agent": "Mozilla/4.0 (compatible; Synapse)"}))
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Legendei, Brazilian Portuguese (WordPress: posts named after the release)
+
+LEGENDEI = "https://legendei.net"
+_YEAR = re.compile(r"\b(19\d{2}|20\d{2})\b")
+
+
+def legendei_fits(post_title: str, q: Query) -> bool:
+    """The post is for this title (and episode, or year for a movie)."""
+    if not q.title:
+        return False
+    name, wanted = norm(post_title), norm(q.title)
+    if not name.startswith(wanted + " "):
+        return False
+    rest = name[len(wanted):]
+    if q.series:
+        return bool(episodes_in(rest)) and episode_fits(rest, q.season, q.episode)
+    if episodes_in(rest):
+        return False
+    years = [int(year) for year in _YEAR.findall(rest[:12])]
+    return q.year is None or not years or abs(years[0] - q.year) <= 1
+
+
+def _legendei_download(http: requests.Session, page: str) -> str:
+    response = http.get(page, headers={"User-Agent": BROWSER}, timeout=TIMEOUT)
+    found = re.search(r'href="([^"]*\?download=\d+)"', response.text)
+    if not found:
+        raise RuntimeError("no download link")
+    return unescape(found.group(1))
+
+
+def legendei(http: requests.Session, q: Query) -> list[Candidate]:
+    if not q.title:
+        return []
+    text = search_text(q.title) + (f" S{q.season:02}E{q.episode:02}" if q.series else "")
+    response = http.get(f"{LEGENDEI}/wp-json/wp/v2/posts", params={"search": text, "per_page": 30, "_fields": "id,link,title"},
+                        headers={"User-Agent": BROWSER}, timeout=TIMEOUT)
+    posts = response.json() if response.status_code == 200 else []
+    result = []
+    for post in posts if isinstance(posts, list) else []:
+        title = unescape(strip_tags((post.get("title") or {}).get("rendered") or ""))
+        link = post.get("link")
+        if not link or not legendei_fits(title, q):
+            continue
+        result.append(Candidate("Legendei", f"legendei-{post['id']}", "pob", title,
+                                resolve=lambda page=link: _legendei_download(http, page),
+                                headers={"User-Agent": BROWSER, "Referer": link}))
+    return result
+
+
 SOURCES: dict[str, Callable[[requests.Session, Query], list[Candidate]]] = {
     "OpenSubtitles": opensubtitles,
     "SubDL": subdl,
@@ -538,4 +658,6 @@ SOURCES: dict[str, Callable[[requests.Session, Query], list[Candidate]]] = {
     "YIFY": yify,
     "TVsubtitles": tvsubtitles,
     "Subtitulamos": subtitulamos,
+    "BSPlayer": bsplayer,
+    "Legendei": legendei,
 }
