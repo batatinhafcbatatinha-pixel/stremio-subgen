@@ -1,0 +1,231 @@
+"""X-Ray by faces: who is on screen in a paused frame.
+
+The TV (an old browser) cannot run a face model, so it sends the media URL,
+the time and the cast (name and photo) here. ffmpeg pulls that one frame,
+YuNet finds the faces with their eyes, nose and mouth, and SFace turns each
+face (aligned by those points) into a vector that is compared with the
+vectors of the cast photos. A face only gets a name when it is close enough
+to one actor and clearly closer to that actor than to the next one: a side
+view or a stranger stays unnamed instead of guessed. Same rules as the
+Android app (MobileFaceNet there).
+
+Models (OpenCV Zoo): face_detection_yunet_2023mar.onnx (MIT) and
+face_recognition_sface_2021dec.onnx (Apache-2.0), in subgen/models.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+
+import requests
+
+from .config import Config
+from .pipeline import find_ffmpeg
+
+MODELS = os.path.join(os.path.dirname(__file__), "models")
+DETECTOR = os.path.join(MODELS, "face_detection_yunet_2023mar.onnx")
+RECOGNIZER = os.path.join(MODELS, "face_recognition_sface_2021dec.onnx")
+
+# SFace's own cosine threshold for "same person"; a photo shoot against a
+# film frame (light, angle, years) rarely scores much above it.
+MATCH = 0.363
+# And this far ahead of the next actor, or it is a guess.
+MARGIN = 0.05
+# YuNet's confidence for a face, and the smallest face worth naming (px).
+FACE_SCORE = 0.8
+MIN_FACE = 36
+# Eye distance over face width below this: a side view, left unnamed.
+MIN_EYES = 0.28
+MAX_CAST = 40
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+PHOTO_CACHE = 600
+FRAME_WIDTH = 1280
+TIMEOUT_S = 30
+
+
+def available() -> bool:
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        return False
+    return os.path.isfile(DETECTOR) and os.path.isfile(RECOGNIZER)
+
+
+def frontal(face) -> bool:
+    """Both eyes well apart for the face's width: not a side view."""
+    width = float(face[2])
+    right_eye_x, left_eye_x = float(face[4]), float(face[6])
+    return width > 0 and abs(left_eye_x - right_eye_x) / width >= MIN_EYES
+
+
+def assign(scores: list[list[float]], match: float = MATCH, margin: float = MARGIN) -> list[int | None]:
+    """For each face (a row of similarities to each actor), the actor index,
+    or None. An actor is given to one face at most: the closest one."""
+    best: list[int | None] = []
+    for row in scores:
+        if not row:
+            best.append(None)
+            continue
+        order = sorted(range(len(row)), key=lambda index: row[index], reverse=True)
+        top = order[0]
+        second = row[order[1]] if len(order) > 1 else -1.0
+        best.append(top if row[top] >= match and row[top] - second >= margin else None)
+    for actor in {index for index in best if index is not None}:
+        faces = [face for face, index in enumerate(best) if index == actor]
+        if len(faces) > 1:
+            keep = max(faces, key=lambda face: scores[face][actor])
+            for face in faces:
+                if face != keep:
+                    best[face] = None
+    return best
+
+
+class FaceXray:
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.lock = threading.Lock()
+        self.detector = None
+        self.recognizer = None
+        self.photos: OrderedDict[str, object] = OrderedDict()
+        self.photos_lock = threading.Lock()
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = "stremio-subgen-xray/1.0"
+
+    # -- models -----------------------------------------------------------
+
+    def _models(self):
+        import cv2
+
+        if self.detector is None:
+            self.detector = cv2.FaceDetectorYN.create(DETECTOR, "", (320, 320), FACE_SCORE, 0.3, 50)
+            self.recognizer = cv2.FaceRecognizerSF.create(RECOGNIZER, "")
+        return self.detector, self.recognizer
+
+    def _faces(self, image):
+        detector, _ = self._models()
+        height, width = image.shape[:2]
+        detector.setInputSize((width, height))
+        _, faces = detector.detect(image)
+        return [] if faces is None else list(faces)
+
+    def _feature(self, image, face):
+        _, recognizer = self._models()
+        return recognizer.feature(recognizer.alignCrop(image, face)).copy()
+
+    def _similarity(self, one, other) -> float:
+        import cv2
+
+        _, recognizer = self._models()
+        return float(recognizer.match(one, other, cv2.FaceRecognizerSF_FR_COSINE))
+
+    # -- inputs -----------------------------------------------------------
+
+    def frame(self, media_url: str, seconds: float):
+        import cv2
+        import numpy as np
+
+        network = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        command = [
+            find_ffmpeg(self.config), "-hide_banner", "-loglevel", "error", "-nostdin",
+            # -ss before -i: a fast seek by ranges, then the exact frame.
+            "-ss", f"{max(0.0, seconds):.3f}", *network, "-i", media_url,
+            "-frames:v", "1", "-vf", f"scale='min({FRAME_WIDTH},iw)':-2",
+            "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=TIMEOUT_S)
+        if result.returncode != 0 or not result.stdout:
+            raise RuntimeError("ffmpeg could not read the frame: " + result.stderr.decode(errors="replace").strip()[-300:])
+        image = cv2.imdecode(np.frombuffer(result.stdout, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise RuntimeError("the frame could not be decoded")
+        return image
+
+    def _download(self, url: str):
+        import cv2
+        import numpy as np
+
+        response = self.session.get(url, timeout=10, stream=True)
+        response.raise_for_status()
+        data = b""
+        for chunk in response.iter_content(65536):
+            data += chunk
+            if len(data) > MAX_PHOTO_BYTES:
+                raise ValueError("photo too large")
+        return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+    def _photo_feature(self, url: str, image):
+        """The vector of the photo's main face (the biggest), or None."""
+        if image is None:
+            return None
+        # Small photos (TVmaze's are 210 px wide): enlarge so YuNet sees the face.
+        height, width = image.shape[:2]
+        if width < 400:
+            import cv2
+
+            scale = 400 / width
+            image = cv2.resize(image, (400, int(height * scale)))
+        faces = self._faces(image)
+        if not faces:
+            return None
+        face = max(faces, key=lambda item: float(item[2]) * float(item[3]))
+        return self._feature(image, face)
+
+    def photo_features(self, urls: list[str]) -> dict[str, object]:
+        with self.photos_lock:
+            known = {url: self.photos[url] for url in urls if url in self.photos}
+        missing = [url for url in urls if url not in known]
+        if missing:
+            def fetch(url: str):
+                try:
+                    return url, self._download(url)
+                except Exception:  # noqa: BLE001 - a missing photo only leaves that actor out
+                    return url, None
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                images = list(pool.map(fetch, missing))
+            with self.lock:
+                for url, image in images:
+                    try:
+                        known[url] = self._photo_feature(url, image)
+                    except Exception:  # noqa: BLE001
+                        known[url] = None
+            with self.photos_lock:
+                for url in missing:
+                    self.photos[url] = known[url]
+                    self.photos.move_to_end(url)
+                while len(self.photos) > PHOTO_CACHE:
+                    self.photos.popitem(last=False)
+        return known
+
+    # -- the question -----------------------------------------------------
+
+    def who(self, media_url: str, seconds: float, cast: list[dict]) -> dict:
+        """Faces in the frame at `seconds`, each with the actor's index in
+        `cast` (or None) and its box as fractions of the frame."""
+        cast = [member for member in cast[:MAX_CAST] if isinstance(member, dict)]
+        urls = [member.get("photo") for member in cast]
+        usable = [url for url in urls if isinstance(url, str) and url.startswith("https://")]
+        image = self.frame(media_url, seconds)
+        features = self.photo_features(sorted(set(usable)))
+        height, width = image.shape[:2]
+        with self.lock:
+            faces = [face for face in self._faces(image) if float(face[2]) >= MIN_FACE and float(face[3]) >= MIN_FACE]
+            named = [face for face in faces if frontal(face)]
+            vectors = [self._feature(image, face) for face in named]
+            scores = [
+                [self._similarity(vector, features[url]) if isinstance(url, str) and features.get(url) is not None else -1.0 for url in urls]
+                for vector in vectors
+            ]
+        chosen = assign(scores)
+        result = []
+        for face, actor, row in zip(named, chosen, scores):
+            result.append({
+                "actor": actor,
+                "score": round(row[actor], 3) if actor is not None else None,
+                "box": [round(float(face[0]) / width, 4), round(float(face[1]) / height, 4), round(float(face[2]) / width, 4), round(float(face[3]) / height, 4)],
+            })
+        return {"faces": result, "seen": len(faces), "photos": sum(1 for url in set(usable) if features.get(url) is not None)}

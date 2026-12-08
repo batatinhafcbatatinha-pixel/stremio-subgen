@@ -43,6 +43,7 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | andamento, índice WebVTT (`#xywh=`) e folhas 10x10 |
 | `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon de legendas feitas por pessoas (sem IA) |
 | `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
+| `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → rostos do quadro com o índice do ator em `cast` (ou `null` quando não dá para ter certeza) e a caixa em frações do quadro; `GET /xray/info` diz se os modelos estão instalados |
 | `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
 
 ## Configuração (variáveis de ambiente)
@@ -76,3 +77,4 @@ MIT.
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) e [Whisper](https://github.com/openai/whisper) da OpenAI (MIT)
 - [Ollama](https://ollama.com) (MIT) e o modelo [Gemma](https://ai.google.dev/gemma), sujeito aos termos de uso do Google
 - [FastAPI](https://fastapi.tiangolo.com), [FFmpeg](https://ffmpeg.org)
+- X-Ray: [OpenCV](https://opencv.org) (Apache-2.0) com os modelos do [OpenCV Zoo](https://github.com/opencv/opencv_zoo) YuNet (MIT) e SFace (Apache-2.0); baixe com `fetch-xray-models.bat`

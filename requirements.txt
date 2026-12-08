@@ -5,6 +5,8 @@ requests>=2.31
 # Tray app (subgen.tray)
 pystray>=0.19
 Pillow>=10
+# X-Ray by faces (optional; models: fetch-xray-models.bat)
+opencv-python>=4.8
 # GPU (NVIDIA) runtime libraries for faster-whisper / CTranslate2
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*

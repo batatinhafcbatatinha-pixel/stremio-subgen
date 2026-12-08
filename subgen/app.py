@@ -21,6 +21,7 @@ from .config import Config
 from .jobs import JobManager, job_id_for
 from .human import HumanSubtitles
 from .sync import SyncStore
+from . import xray as face_xray
 
 # Stremio uses ISO 639-2 codes for subtitles.
 STREMIO_LANG = {"en": "eng", "pt-BR": "por", "pt": "por", "es": "spa", "fr": "fre", "de": "ger", "it": "ita", "ja": "jpn"}
@@ -42,6 +43,12 @@ class DetectBody(BaseModel):
     duration: int | None = None  # ms
 
 
+class XrayBody(BaseModel):
+    url: str
+    time: int  # ms
+    cast: list[dict]  # [{"actor": "...", "photo": "https://..."}]
+
+
 class SpriteBody(BaseModel):
     mediaUrl: str
     key: str
@@ -61,6 +68,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     party = PartyHub()
     thumbs = ThumbCache(config)
     sprites = SpriteStore(config)
+    faces = face_xray.FaceXray(config)
     human = HumanSubtitles(config)
     sync = SyncStore(os.path.join(config.cache_dir, "sync"))
     app = FastAPI(title="stremio-subgen", version=__version__)
@@ -118,6 +126,22 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(400, "type must be intro, recap or outro")
         skips.mark(imdb, season, episode, body.type, body.start, body.end)
         return skips.segments(imdb, season, episode, None)
+
+    @app.get("/xray/info")
+    def xray_info():
+        return {"faces": face_xray.available()}
+
+    @app.post("/xray/faces")
+    def xray_faces(body: XrayBody):
+        """Who is on screen at `time` in the media: X-Ray for TVs."""
+        if not face_xray.available():
+            raise HTTPException(503, "face models not installed")
+        if not body.url.startswith(("http://", "https://")) or body.time < 0:
+            raise HTTPException(400, "url must be http(s) and time in ms")
+        try:
+            return faces.who(body.url, body.time / 1000, body.cast)
+        except Exception as error:  # noqa: BLE001 - reported to the client
+            raise HTTPException(502, str(error)) from error
 
     @app.get("/thumb")
     def thumb(src: str, w: int | None = None):
