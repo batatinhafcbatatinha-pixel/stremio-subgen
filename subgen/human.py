@@ -1,8 +1,8 @@
 """Subtitles made by people (no AI anywhere), as a Stremio add-on.
 
 Searches every source in ``sources.py`` at once (OpenSubtitles, SubDL,
-SubSource, Addic7ed via Gestdown, YIFY, TVsubtitles, Subtitulamos) for English
-and Portuguese and picks, per language, the subtitles that fit the file being
+SubSource, Addic7ed via Gestdown, YIFY, TVsubtitles, Subtitulamos, BSPlayer,
+Legendei) for English and Portuguese and picks, per language, the subtitles that fit the file being
 played:
 
 1. made for this exact file (OpenSubtitles hash of the video, sent by Stremio

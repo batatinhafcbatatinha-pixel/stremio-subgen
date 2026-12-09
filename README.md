@@ -9,6 +9,11 @@ Legendas geradas por IA **a partir do áudio do próprio arquivo** que você est
 Também serve:
 
 - **Legendas feitas por pessoas** (addon `/human`): busca no OpenSubtitles, SubDL, SubSource, Addic7ed (Gestdown), YIFY, TVsubtitles, Subtitulamos, BSPlayer (pelo hash do arquivo) e Legendei (português do Brasil), descarta arquivos quebrados e põe as melhores primeiro. Nada é traduzido por IA: quando não existe em português, não aparece em português.
+- **Pular abertura, recap e créditos** (`/segments`): marcações feitas no player, detecção pela impressão digital do áudio (a música da abertura se repete em todos os episódios da temporada; a partir do segundo episódio assistido, os dois ganham os tempos) e as bases comunitárias IntroDB e TheIntroDB.
+- **Assistir juntos** (`/party`): mantém play, pausa e posição iguais para todos da sala, com reações.
+- **Prévias da barra de tempo**: folhas de quadros do vídeo inteiro feitas em segundo plano (`/sprites`) e quadros reduzidos para a TV (`/thumb`).
+- **X-Ray por rosto** (`/xray`): diz quem do elenco está na tela no quadro pausado. Só dá nome quando tem certeza; rosto de perfil ou desconhecido fica sem nome.
+- **Painel técnico** (`/probe`): codecs, formato de HDR, cores e áudio do arquivo, lendo só o começo dele.
 - **Sincronização entre dispositivos** (`/sync`): as configurações que o app guarda em cada aparelho, por conta, e a mudança mais recente vence, item por item.
 
 ## Como usar
@@ -20,6 +25,8 @@ start-subgen.bat
 ```
 
 Para rodar sem janela, com um ícone perto do relógio, use `start-subgen-tray.bat`. O menu do ícone tem **Iniciar com o Windows**.
+
+Para o X-Ray, baixe os modelos de rosto uma vez com `fetch-xray-models.bat`.
 
 O serviço sobe em `http://<IP do PC>:7861`. No fork do Stremio, o menu de legendas mostra **Gerar legenda com IA**. A TV usa o mesmo endereço pela rede local.
 
@@ -35,13 +42,17 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `GET` | `/subs/{id}/{lang}.vtt` / `.srt` | legenda |
 | `GET` | `/health` | modelo, dispositivo, se a tradução está disponível |
 | `GET` | `/manifest.json`, `/subtitles/...` | addon do Stremio |
-| `GET` | `/segments/{tt:s:e}` (+ `/detect`, `/mark`) | abertura, recap e créditos |
+| `GET` | `/segments/{tt:s:e}` | abertura, recap e créditos do episódio |
+| `POST` | `/segments/{tt:s:e}/detect` · `/mark` | detecta pelo áudio · grava uma marcação feita no player |
+| `GET` | `/probe?url=...` | codecs, HDR, cores e faixas de áudio do arquivo (ffprobe) |
 | `GET` | `/thumb?src=...&w=384` | quadro do preview reduzido (o servidor de streaming manda em resolução cheia) |
 | `WS` | `/party/{sala}` | assistir juntos: `join`, `state` (`paused`, `time` em ms), `avatar` e reações, sincronizados entre os membros |
 | `GET` | `/party/info` | endereços do serviço na rede (para o convite) e se ele serve o app |
 | `POST` | `/sprites` | `{ mediaUrl, key, duration }` → monta em segundo plano folhas com os quadros do vídeo inteiro |
 | `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | andamento, índice WebVTT (`#xywh=`) e folhas 10x10 |
 | `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon de legendas feitas por pessoas (sem IA) |
+| `GET` | `/human/list?id=...&hash=&size=&filename=` | a mesma lista, para o app |
+| `GET` | `/human/sub/{key}.srt` | baixa uma dessas legendas |
 | `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
 | `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → rostos do quadro com o índice do ator em `cast` (ou `null` quando não dá para ter certeza) e a caixa em frações do quadro; `GET /xray/info` diz se os modelos estão instalados |
 | `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
@@ -59,6 +70,13 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `SUBGEN_CACHE` | `~/.stremio-subgen` |
 | `SUBGEN_WEB_DIR` | (vazio) pasta `build` do `stremio-web`; com ela, o serviço serve o app em `/app/` para os convites |
 
+## Testes
+
+```bat
+.venv\Scripts\pip install pytest
+.venv\Scripts\python -m pytest
+```
+
 ## Avisos
 
 - O serviço escuta na rede local (para a TV alcançar) e baixa o áudio de qualquer URL que receber. Não exponha a porta 7861 para a internet.
@@ -66,7 +84,7 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 
 ## Legal
 
-Projeto não oficial, sem ligação com a Stremio. Só processa o arquivo que você está assistindo, e só quando você pede. Nada sai do seu PC.
+Projeto não oficial, sem ligação com a Stremio. A transcrição, a tradução e o X-Ray rodam no seu PC e só processam o que você pede. O que sai do PC: o nome, o hash e o ID do que está passando vão para os sites de legendas (`/human`) e para as bases de abertura (`/segments`), e as fotos do elenco do X-Ray são baixadas de onde o app indicar.
 
 ## Licença
 
