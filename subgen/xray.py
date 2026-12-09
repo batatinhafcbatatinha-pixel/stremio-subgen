@@ -35,6 +35,12 @@ RECOGNIZER = os.path.join(MODELS, "face_recognition_sface_2021dec.onnx")
 MATCH = 0.363
 # And this far ahead of the next actor, or it is a guess.
 MARGIN = 0.05
+# Or a clear winner among the cast: the actor's photo is often decades
+# newer than the film (Keanu Reeves in 2026 against The Matrix: 0.316, the
+# rest of the cast 0.155 at best). Faces of no one in the cast score below
+# 0.25, and not this far ahead of everyone else.
+CLEAR_MATCH = 0.28
+CLEAR_MARGIN = 0.12
 # YuNet's confidence for a face, and the smallest face worth naming (px).
 FACE_SCORE = 0.8
 MIN_FACE = 36
@@ -62,6 +68,11 @@ def frontal(face) -> bool:
     return width > 0 and abs(left_eye_x - right_eye_x) / width >= MIN_EYES
 
 
+def named(top: float, second: float, match: float = MATCH, margin: float = MARGIN) -> bool:
+    """Sure enough to name: close to the photo, or far ahead of the rest."""
+    return (top >= match and top - second >= margin) or (top >= CLEAR_MATCH and top - second >= CLEAR_MARGIN)
+
+
 def assign(scores: list[list[float]], match: float = MATCH, margin: float = MARGIN) -> list[int | None]:
     """For each face (a row of similarities to each actor), the actor index,
     or None. An actor is given to one face at most: the closest one."""
@@ -73,7 +84,7 @@ def assign(scores: list[list[float]], match: float = MATCH, margin: float = MARG
         order = sorted(range(len(row)), key=lambda index: row[index], reverse=True)
         top = order[0]
         second = row[order[1]] if len(order) > 1 else -1.0
-        best.append(top if row[top] >= match and row[top] - second >= margin else None)
+        best.append(top if named(row[top], second, match, margin) else None)
     for actor in {index for index in best if index is not None}:
         faces = [face for face, index in enumerate(best) if index == actor]
         if len(faces) > 1:

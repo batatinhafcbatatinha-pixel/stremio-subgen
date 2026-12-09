@@ -7,6 +7,15 @@ def test_assign_needs_score_and_margin():
     assert assign(scores) == [0, None, None]
 
 
+def test_assign_clear_winner_with_an_old_photo():
+    # A recent photo against a young face: low, but far ahead of the cast.
+    assert assign([[0.316, 0.155, 0.113]]) == [0]
+    # Low and close to another actor: still a guess.
+    assert assign([[0.30, 0.22, 0.10]]) == [None]
+    # Ahead of everyone but too low to be anyone.
+    assert assign([[0.24, 0.05, 0.02]]) == [None]
+
+
 def test_one_face_per_actor():
     scores = [[0.50, 0.10], [0.70, 0.10]]
     assert assign(scores) == [None, 0]
