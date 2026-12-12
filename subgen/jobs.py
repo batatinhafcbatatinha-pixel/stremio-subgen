@@ -34,6 +34,7 @@ class Job:
     outputs: list[str] = field(default_factory=list)
     created: float = field(default_factory=time.time)
     finished: float | None = None
+    duration_ms: int | None = None
 
     def public(self) -> dict:
         data = asdict(self)
@@ -96,7 +97,9 @@ class JobManager:
                 return existing
             job = Job(id=job_id, key=key, targets=sorted(set(targets) | set(existing.outputs if existing else [])),
                       source_language=source_language, stremio_id=stremio_id or (existing.stremio_id if existing else None),
-                      filename=filename, video_hash=video_hash,
+                      filename=filename or (existing.filename if existing else None),
+                      video_hash=video_hash or (existing.video_hash if existing else None),
+                      duration_ms=existing.duration_ms if existing else None,
                       language=existing.language if existing else None,
                       outputs=list(existing.outputs) if existing else [])
             self.jobs[job_id] = job
@@ -108,12 +111,16 @@ class JobManager:
     def get(self, job_id: str) -> Job | None:
         return self.jobs.get(job_id)
 
-    def find(self, stremio_id: str | None = None, filename: str | None = None, video_hash: str | None = None) -> list[Job]:
+    def find(self, stremio_id: str | None = None, filename: str | None = None, video_hash: str | None = None, duration_ms: int | None = None) -> list[Job]:
         result = []
         for job in self.jobs.values():
             if job.status != "done":
                 continue
-            if (video_hash and job.video_hash == video_hash) or (filename and job.filename == filename) or (stremio_id and job.stremio_id == stremio_id):
+            if video_hash and job.video_hash and video_hash.lower() != job.video_hash.lower():
+                continue
+            if duration_ms and job.duration_ms and abs(duration_ms - job.duration_ms) > 30000:
+                continue
+            if (video_hash and job.video_hash and job.video_hash.lower() == video_hash.lower()) or (filename and job.filename == filename) or (stremio_id and job.stremio_id == stremio_id):
                 result.append(job)
         return result
 
@@ -145,6 +152,7 @@ class JobManager:
                         job.outputs.append(language)
                 else:
                     wav, duration = pipeline.extract_audio(self.config, media_url, report)
+                    job.duration_ms = round(duration * 1000) if duration > 0 else None
                     words, language = pipeline.transcribe(self.config, wav, duration, job.source_language, report)
                     cues = pipeline.words_to_cues(words)
                     if not cues:

@@ -173,6 +173,14 @@ def parse_srt(text: str) -> list[Cue]:
     return cues
 
 
+def fits_duration(text: str, duration_ms: int) -> bool:
+    # Credits and silence can legitimately leave a gap at the end. Ignore
+    # isolated stray credits, but never accept a whole scene beyond the end.
+    cues = [cue for cue in parse_srt(text) if cue.end > cue.start]
+    limit = duration_ms / 1000
+    return any(cue.start < limit for cue in cues) and sum(cue.start > limit + 30 for cue in cues) < 3
+
+
 def _preview_candidates(picked: list[Candidate], duration_ms: int | None) -> list[Candidate]:
     """Use spare downloads to check different edits without increasing the budget."""
     budget = PER_LANGUAGE + SPARE
@@ -273,27 +281,24 @@ class HumanSubtitles:
         if duration_ms and duration_ms > 0:
             # This verdict belongs to the current video only. A longer cut of
             # the same film may need the very subtitles that run past this one.
-            timing = {downloads[f]: f.result() for f in done}
-            best.sort(key=lambda item: (not item.hash_match, timing.get(item.key, 1)))
+            valid = {downloads[f] for f in done if f.result()}
+            best = [item for item in best if item.key in valid]
         result = []
         for lang in LANGUAGES:
             result.extend([item for item in best if item.lang == lang and item.key not in self._broken][:PER_LANGUAGE])
         return result
 
-    def _prefetch(self, key: str, duration_ms: int | None) -> int:
-        """Prefer plausible timings (0) over pending (1) and overrunning (2)."""
+    def _prefetch(self, key: str, duration_ms: int | None) -> bool:
+        """Never offer unverified downloads when the video length is known."""
         try:
             text = self.srt(key)
             if text is None:
                 self._broken.add(key)
-            elif duration_ms and duration_ms > 0:
-                # Ignore isolated end cards and tolerate rounding / short logos.
-                limit = duration_ms / 1000 + 30
-                if sum(cue.start > limit for cue in parse_srt(text)) >= 3:
-                    return 2
+                return False
+            return not duration_ms or duration_ms <= 0 or fits_duration(text, duration_ms)
         except Exception:  # noqa: BLE001
             self._broken.add(key)
-        return 0
+            return False
 
     # -- Files ------------------------------------------------------------------
 

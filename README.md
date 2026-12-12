@@ -51,7 +51,7 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `POST` | `/sprites` | `{ mediaUrl, key, duration }` → monta em segundo plano folhas com os quadros do vídeo inteiro |
 | `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | andamento, índice WebVTT (`#xywh=`) e folhas 10x10 |
 | `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon de legendas feitas por pessoas (sem IA) |
-| `GET` | `/human/list?id=...&hash=&size=&filename=` | a mesma lista, para o app |
+| `GET` | `/human/list?id=...&hash=&size=&filename=&duration_ms=` | a mesma lista, para o app |
 | `GET` | `/human/sub/{key}.srt` | baixa uma dessas legendas |
 | `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
 | `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → rostos do quadro com o índice do ator em `cast` (ou `null` quando não dá para ter certeza) e a caixa em frações do quadro; `GET /xray/info` diz se os modelos estão instalados |
@@ -83,6 +83,8 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 - Para torrents, o áudio vem do servidor de streaming do Stremio; o arquivo inteiro é lido uma vez.
 
 ## Legal
+
+Quando o player envia a duração em milissegundos (`duration_ms`), o Subgen oculta legendas sem falas durante o vídeo ou com três ou mais falas iniciadas mais de 30 segundos após o fim. Créditos e silêncio podem fazer a última fala terminar antes do vídeo. Legendas geradas para outro hash ou com diferença de duração superior a 30 segundos também ficam de fora. Sem duração, o serviço mantém a busca por arquivo e edição.
 
 Projeto não oficial, sem ligação com a Stremio. A transcrição, a tradução e o X-Ray rodam no seu PC e só processam o que você pede. O que sai do PC: o nome, o hash e o ID do que está passando vão para os sites de legendas (`/human`) e para as bases de abertura (`/segments`), e as fotos do elenco do X-Ray são baixadas de onde o app indicar.
 

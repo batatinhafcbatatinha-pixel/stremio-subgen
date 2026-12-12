@@ -19,7 +19,7 @@ from .sprites import SpriteStore
 from .skip import DetectRequest, SkipStore, parse_episode
 from .config import Config
 from .jobs import JobManager, job_id_for
-from .human import HumanSubtitles
+from .human import HumanSubtitles, fits_duration
 from .sync import SyncStore
 from . import xray as face_xray
 
@@ -280,16 +280,14 @@ def create_app(config: Config | None = None) -> FastAPI:
         }
 
     def addon_subtitles(request: Request, stremio_id: str, extra: str | None):
-        params = {}
-        if extra:
-            for pair in unquote(extra).removesuffix(".json").split("&"):
-                key, _, value = pair.partition("=")
-                params[key] = value
-        found = jobs.find(stremio_id=stremio_id, filename=params.get("filename"), video_hash=params.get("videoHash"))
+        params = _extra(extra)
+        duration = _duration(request, params)
+        found = jobs.find(stremio_id=stremio_id, filename=params.get("filename"), video_hash=params.get("videoHash"), duration_ms=duration)
         base = str(request.base_url).rstrip("/")
         subtitles = [
             {"id": f"subgen-{job.id}-{lang}", "url": f"{base}/subs/{job.id}/{lang}.srt", "lang": STREMIO_LANG.get(lang, lang)}
             for job in found for lang in job.outputs
+            if not duration or _fits_job(job.id, lang, duration)
         ]
         return JSONResponse({"subtitles": subtitles, "cacheMaxAge": 60})
 
@@ -302,6 +300,17 @@ def create_app(config: Config | None = None) -> FastAPI:
         return addon_subtitles(request, unquote(stremio_id), extra)
 
     # -- Subtitles made by people (OpenSubtitles), as a second add-on -----------
+
+    def _duration(request: Request, params: dict[str, str]) -> int | None:
+        raw = request.query_params.get("duration_ms") or params.get("duration_ms") or params.get("durationMs")
+        return int(raw) if raw and raw.isascii() and raw.isdigit() and len(raw) <= 10 else None
+
+    def _fits_job(job_id: str, lang: str, duration: int) -> bool:
+        try:
+            with open(jobs.output_path(job_id, lang, "srt"), encoding="utf-8") as handle:
+                return fits_duration(handle.read(), duration)
+        except (OSError, UnicodeError):
+            return False
 
     def _extra(extra: str | None) -> dict[str, str]:
         params: dict[str, str] = {}
@@ -331,7 +340,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     def human_addon(request: Request, stremio_id: str, extra: str | None):
         params = _extra(extra)
-        found = _human_list(request, stremio_id, params.get("videoHash"), params.get("videoSize"), params.get("filename"))
+        found = _human_list(request, stremio_id, params.get("videoHash"), params.get("videoSize"), params.get("filename"), _duration(request, params))
         return JSONResponse({"subtitles": [{"id": item["id"], "url": item["url"], "lang": item["lang"]} for item in found], "cacheMaxAge": 3600})
 
     @app.get("/human/subtitles/{kind}/{stremio_id}.json")

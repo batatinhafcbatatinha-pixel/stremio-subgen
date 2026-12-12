@@ -73,3 +73,13 @@ class JobManagerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_different_hash_or_duration_excludes_generated_subtitle(tmp_path):
+    manager = jobs.JobManager(Config(cache_dir=str(tmp_path)))
+    job = jobs.Job("job", "key", ["en"], status="done", stremio_id="tt1", video_hash="abc", duration_ms=5312056)
+    manager.jobs[job.id] = job
+    assert manager.find("tt1", video_hash="ABC", duration_ms=5312000) == [job]
+    assert manager.find("tt1", video_hash="def") == []
+    assert manager.find("tt1", duration_ms=5980000) == []
+    assert manager.find("tt1") == [job]

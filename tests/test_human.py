@@ -153,6 +153,7 @@ def test_overrun_is_specific_to_current_movie_cut(tmp_path):
     human.meta = lambda imdb, series: ("Bad Santa", 2003)
     def best(duration):
         return human.search("tt0307987", filename="Bad Santa 2003 BluRay.mkv", duration_ms=duration)[0].key
+    assert [item.key for item in human.search("tt0307987", duration_ms=5312056)] == ["short"]
     assert best(5312056) == "short"
     assert best(6000000) == "long"
     assert best(None) == "long"
