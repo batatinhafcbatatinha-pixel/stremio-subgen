@@ -156,3 +156,14 @@ def test_overrun_is_specific_to_current_movie_cut(tmp_path):
     assert best(5312056) == "short"
     assert best(6000000) == "long"
     assert best(None) == "long"
+
+
+def test_spares_cover_other_cuts_without_more_downloads():
+    from subgen.human import _preview_candidates, PER_LANGUAGE, SPARE
+    budget = PER_LANGUAGE + SPARE
+    items = [Candidate("A", str(i), "eng", f"Movie Unrated {i}") for i in range(budget)]
+    director = Candidate("B", "dc", "eng", "Movie Directors Cut")
+    assert _preview_candidates(items + [director], None) == items
+    selected = _preview_candidates(items + [director], 5312056)
+    assert len(selected) == budget and selected[-1] is director
+    assert selected[:PER_LANGUAGE] == items[:PER_LANGUAGE]

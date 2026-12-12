@@ -173,6 +173,27 @@ def parse_srt(text: str) -> list[Cue]:
     return cues
 
 
+def _preview_candidates(picked: list[Candidate], duration_ms: int | None) -> list[Candidate]:
+    """Use spare downloads to check different edits without increasing the budget."""
+    budget = PER_LANGUAGE + SPARE
+    if not duration_ms or duration_ms <= 0 or len(picked) <= budget:
+        return picked[:budget]
+    selected = {i for i, item in enumerate(picked[:budget]) if i < PER_LANGUAGE or item.hash_match}
+    seen = {frozenset(_cuts(picked[i].release)) for i in selected}
+    for i, item in enumerate(picked):
+        if len(selected) == budget:
+            break
+        edition = frozenset(_cuts(item.release))
+        if edition not in seen:
+            selected.add(i)
+            seen.add(edition)
+    for i in range(budget):
+        if len(selected) == budget:
+            break
+        selected.add(i)
+    return [picked[i] for i in sorted(selected)]
+
+
 class HumanSubtitles:
     def __init__(self, config: Config, session: requests.Session | None = None, sources=None):
         self.config = config
@@ -241,9 +262,7 @@ class HumanSubtitles:
                     continue
                 seen.add(release)
                 picked.append(item)
-                if len(picked) == PER_LANGUAGE + SPARE:
-                    break
-            best.extend(picked)
+            best.extend(_preview_candidates(picked, duration_ms))
         for item in best:
             self._known[item.key] = (item, season, episode)
         # Downloaded now, a few spares included: choosing one is then instant,
