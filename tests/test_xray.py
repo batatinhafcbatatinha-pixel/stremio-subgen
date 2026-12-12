@@ -31,3 +31,29 @@ def test_side_view_is_not_frontal():
     face = [0, 0, 100, 120, 40, 50, 70, 50, 55, 70, 45, 90, 65, 90, 0.9]
     side = [0, 0, 100, 120, 60, 50, 70, 50, 70, 70, 65, 90, 72, 90, 0.9]
     assert frontal(face) and not frontal(side)
+
+
+def test_photo_processing_overlaps_downloads_and_reuses_cache():
+    from threading import Event
+    from subgen.xray import FaceXray
+
+    model = FaceXray(None)
+    started = Event()
+    downloads = []
+
+    def download(url):
+        downloads.append(url)
+        if url == "slow" and not started.wait(2):
+            return None
+        return url
+
+    def feature(url, image):
+        if url == "fast":
+            started.set()
+        return image
+
+    model._download = download
+    model._photo_feature = feature
+    for _ in range(2):
+        assert model.photo_features(["slow", "fast"]) == {"slow": "slow", "fast": "fast"}
+    assert sorted(downloads) == ["fast", "slow"]

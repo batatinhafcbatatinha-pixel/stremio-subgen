@@ -19,7 +19,7 @@ import os
 import subprocess
 import threading
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
@@ -200,11 +200,14 @@ class FaceXray:
                     return url, None
 
             with ThreadPoolExecutor(max_workers=6) as pool:
-                images = list(pool.map(fetch, missing))
-            with self.lock:
-                for url, image in images:
+                # Start inference as soon as a photo arrives. Only the model
+                # needs serialization, never the wait for the next download.
+                pending = [pool.submit(fetch, url) for url in missing]
+                for future in as_completed(pending):
+                    url, image = future.result()
                     try:
-                        known[url] = self._photo_feature(url, image)
+                        with self.lock:
+                            known[url] = self._photo_feature(url, image)
                     except Exception:  # noqa: BLE001
                         known[url] = None
             with self.photos_lock:
