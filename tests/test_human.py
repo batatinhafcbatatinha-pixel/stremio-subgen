@@ -143,3 +143,16 @@ def test_bad_santa_prefers_same_cut_unless_hash_matches():
     assert rank([unknown, other, same], "Bad Santa Director's Cut.mp4")[0] is other
     other.hash_match = True
     assert rank([same, other], video)[0] is other
+
+
+def test_overrun_is_specific_to_current_movie_cut(tmp_path):
+    rows = [("A", "long", "pob", "Bad Santa 2003 BluRay", False), ("B", "short", "pob", "Movie", False)]
+    long = "".join(f"{i}\n01:32:0{i},000 --> 01:32:0{i},900\nDialogue\n\n" for i in range(1, 5))
+    files = {"http://dl/long": long.encode(), "http://dl/short": SRT.encode()}
+    human = HumanSubtitles(Config(cache_dir=str(tmp_path)), session=FakeSession(files), sources={"fake": fake_source(rows)})
+    human.meta = lambda imdb, series: ("Bad Santa", 2003)
+    def best(duration):
+        return human.search("tt0307987", filename="Bad Santa 2003 BluRay.mkv", duration_ms=duration)[0].key
+    assert best(5312056) == "short"
+    assert best(6000000) == "long"
+    assert best(None) == "long"

@@ -311,10 +311,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                 params[key] = value
         return params
 
-    def _human_list(request: Request, stremio_id: str, video_hash: str | None, size: str | None, filename: str | None):
+    def _human_list(request: Request, stremio_id: str, video_hash: str | None, size: str | None, filename: str | None, duration_ms: int | None = None):
         base = str(request.base_url).rstrip("/")
         size_number = int(size) if size and size.isdigit() else None
-        return human.listing(base, stremio_id, video_hash or None, size_number, filename or None)
+        return human.listing(base, stremio_id, video_hash or None, size_number, filename or None, duration_ms)
 
     @app.get("/human/manifest.json")
     def human_manifest():
@@ -344,8 +344,8 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     # For the fork's player: labels, release names and whether it fits the file.
     @app.get("/human/list")
-    def human_listing(request: Request, id: str, hash: str | None = None, size: str | None = None, filename: str | None = None):
-        return {"subtitles": _human_list(request, id, hash, size, filename)}
+    def human_listing(request: Request, id: str, hash: str | None = None, size: str | None = None, filename: str | None = None, duration_ms: int | None = None):
+        return {"subtitles": _human_list(request, id, hash, size, filename, duration_ms)}
 
     @app.get("/human/sub/{key}.srt")
     def human_file(key: str):

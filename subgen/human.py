@@ -217,7 +217,7 @@ class HumanSubtitles:
         self._searches[key] = (time.time(), found)
         return found
 
-    def search(self, stremio_id: str, video_hash: str | None = None, size: int | None = None, filename: str | None = None) -> list[Candidate]:
+    def search(self, stremio_id: str, video_hash: str | None = None, size: int | None = None, filename: str | None = None, duration_ms: int | None = None) -> list[Candidate]:
         parsed = parse_id(stremio_id)
         if parsed is None:
             return []
@@ -249,19 +249,32 @@ class HumanSubtitles:
         # Downloaded now, a few spares included: choosing one is then instant,
         # and files that do not open (unreadable archive, empty) never reach
         # the menu. A slow download stays listed (fetched when chosen).
-        downloads = [self._pool.submit(self._prefetch, item.key) for item in best]
-        wait(downloads, timeout=PREFETCH_WAIT)
+        downloads = {self._pool.submit(self._prefetch, item.key, duration_ms): item.key for item in best}
+        done, _ = wait(downloads, timeout=PREFETCH_WAIT)
+        if duration_ms and duration_ms > 0:
+            # This verdict belongs to the current video only. A longer cut of
+            # the same film may need the very subtitles that run past this one.
+            timing = {downloads[f]: f.result() for f in done}
+            best.sort(key=lambda item: (not item.hash_match, timing.get(item.key, 1)))
         result = []
         for lang in LANGUAGES:
             result.extend([item for item in best if item.lang == lang and item.key not in self._broken][:PER_LANGUAGE])
         return result
 
-    def _prefetch(self, key: str) -> None:
+    def _prefetch(self, key: str, duration_ms: int | None) -> int:
+        """Prefer plausible timings (0) over pending (1) and overrunning (2)."""
         try:
-            if self.srt(key) is None:
+            text = self.srt(key)
+            if text is None:
                 self._broken.add(key)
+            elif duration_ms and duration_ms > 0:
+                # Ignore isolated end cards and tolerate rounding / short logos.
+                limit = duration_ms / 1000 + 30
+                if sum(cue.start > limit for cue in parse_srt(text)) >= 3:
+                    return 2
         except Exception:  # noqa: BLE001
             self._broken.add(key)
+        return 0
 
     # -- Files ------------------------------------------------------------------
 
@@ -294,9 +307,9 @@ class HumanSubtitles:
 
     # -- Add-on answer ------------------------------------------------------------
 
-    def listing(self, base: str, stremio_id: str, video_hash: str | None, size: int | None, filename: str | None) -> list[dict]:
+    def listing(self, base: str, stremio_id: str, video_hash: str | None, size: int | None, filename: str | None, duration_ms: int | None = None) -> list[dict]:
         result = []
-        for item in self.search(stremio_id, video_hash, size, filename):
+        for item in self.search(stremio_id, video_hash, size, filename, duration_ms):
             stremio_lang, label = LANGUAGES[item.lang]
             result.append({
                 "id": f"human-{item.key}",
