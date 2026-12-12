@@ -70,7 +70,10 @@ def frontal(face) -> bool:
 
 def named(top: float, second: float, match: float = MATCH, margin: float = MARGIN) -> bool:
     """Sure enough to name: close to the photo, or far ahead of the rest."""
-    return (top >= match and top - second >= margin) or (top >= CLEAR_MATCH and top - second >= CLEAR_MARGIN)
+    # -1 marks a missing photo or an absent runner-up, not evidence of a clear lead.
+    return (top >= match and top - second >= margin) or (
+        second > -1.0 and top >= CLEAR_MATCH and top - second >= CLEAR_MARGIN
+    )
 
 
 def assign(scores: list[list[float]], match: float = MATCH, margin: float = MARGIN) -> list[int | None]:

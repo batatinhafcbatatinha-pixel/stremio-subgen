@@ -16,6 +16,12 @@ def test_assign_clear_winner_with_an_old_photo():
     assert assign([[0.24, 0.05, 0.02]]) == [None]
 
 
+def test_clear_winner_needs_another_usable_photo():
+    assert assign([[0.316]]) == [None]
+    assert assign([[-1.0, 0.316, -1.0]]) == [None]
+    assert assign([[-1.0, 0.50]]) == [1]
+
+
 def test_one_face_per_actor():
     scores = [[0.50, 0.10], [0.70, 0.10]]
     assert assign(scores) == [None, 0]
