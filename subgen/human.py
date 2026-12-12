@@ -76,10 +76,34 @@ def similarity(filename: str | None, release: str) -> float:
     return 0.4 * text + 0.35 * known + 0.25 * group
 
 
+_CUTS = {
+    "director": re.compile(r"\bdirector(?:['’ ]?s)? cut\b"),
+    "unrated": re.compile(r"\bunrated\b"),
+    "theatrical": re.compile(r"\btheatrical\b"),
+    "extended": re.compile(r"\bextended\b"),
+    "uncut": re.compile(r"\buncut\b"),
+}
+
+
+def _cuts(name: str | None) -> set[str]:
+    text = re.sub(r"[._-]+", " ", (name or "").lower())
+    return {key for key, pattern in _CUTS.items() if pattern.search(text)}
+
+
 def rank(found: list[Candidate], filename: str | None) -> list[Candidate]:
-    for item in found:
-        item.score = (1000.0 if item.hash_match else 0.0) + 100.0 * similarity(filename, item.release) + math.log10(1 + item.downloads)
-    return sorted(found, key=lambda item: -item.score)
+    wanted = _cuts(filename)
+
+    def priority(item: Candidate):
+        cuts = _cuts(item.release)
+        # Exact video hashes win. Otherwise prefer matching edits over unknown
+        # ones and keep other cuts as fallbacks, never as a verified match.
+        edition = 0
+        if wanted and cuts:
+            edition = 1 if wanted & cuts else -1
+        score = 100.0 * similarity(filename, item.release) + math.log10(1 + item.downloads)
+        return item.hash_match, edition, score
+
+    return sorted(found, key=priority, reverse=True)
 
 
 # Lines sites add to the file (ads, credits with links).

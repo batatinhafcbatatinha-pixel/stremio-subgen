@@ -132,3 +132,14 @@ def test_bsplayer_needs_the_hash_and_reads_items():
     finally:
         sources._bsplayer_call = original
     assert [(c.lang, c.release, c.hash_match) for c in found] == [("por", "Night.Watch.2004", True)]
+
+
+def test_bad_santa_prefers_same_cut_unless_hash_matches():
+    video = "Bad.Santa.2003.UNRATED.1080p.BluRay.x264-ETRG.mkv"
+    other = Candidate("A", "1", "pob", "Bad.Santa.2003.Directors.Cut.1080p.BluRay.x264-ETRG", downloads=90000)
+    same = Candidate("B", "2", "pob", "Bad Santa Unrated 720p")
+    unknown = Candidate("C", "3", "pob", "Bad Santa 2003")
+    assert rank([other, unknown, same], video) == [same, unknown, other]
+    assert rank([unknown, other, same], "Bad Santa Director's Cut.mp4")[0] is other
+    other.hash_match = True
+    assert rank([same, other], video)[0] is other
