@@ -21,6 +21,7 @@ from .config import Config
 from .jobs import JobManager, job_id_for
 from .human import HumanSubtitles, fits_duration
 from .sync import SyncStore
+from .speech import SpeechCache
 from . import xray as face_xray
 
 # Stremio uses ISO 639-2 codes for subtitles.
@@ -68,6 +69,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     party = PartyHub()
     thumbs = ThumbCache(config)
     sprites = SpriteStore(config)
+    speech = SpeechCache(config)
     faces = face_xray.FaceXray(config)
     human = HumanSubtitles(config)
     sync = SyncStore(os.path.join(config.cache_dir, "sync"))
@@ -152,6 +154,16 @@ def create_app(config: Config | None = None) -> FastAPI:
         except Exception as error:  # noqa: BLE001 - reported to the client
             raise HTTPException(502, str(error)) from error
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+    # Speech in windows of the video (Silero VAD), for automatic subtitle timing.
+    @app.get("/speech")
+    def speech_windows(media: str, duration_ms: int):
+        if not media.startswith(("http://", "https://")) or not (90_000 <= duration_ms <= 24 * 3600 * 1000):
+            raise HTTPException(400, "media must be an http(s) URL and duration_ms 90 s to 24 h")
+        result = speech.get(media, duration_ms)
+        if not result["windows"]:
+            raise HTTPException(502, "no audio could be read")
+        return result
 
     @app.post("/sprites")
     def sprites_start(body: SpriteBody):

@@ -1,0 +1,115 @@
+"""Speech in a few windows of a video, for the TV app's automatic subtitle
+timing.
+
+The TV detects speech by loudness, which music and effects fool: a correct
+subtitle often failed to line up and was hidden. Here Silero VAD (shipped
+with faster-whisper) marks speech per 20 ms bin in windows spread over the
+video; the app lines each subtitle up against them. Windows are pulled from
+the streaming server with ffmpeg, a few at a time, and kept per video.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+from .config import Config
+from .pipeline import find_ffmpeg
+
+WINDOW_COUNT = 12
+WINDOW_MS = 30000
+BIN_MS = 20
+SAMPLE_RATE = 16000
+PARALLEL = 3
+log = logging.getLogger(__name__)
+CACHED_VIDEOS = 16
+
+
+def pick_windows(duration_ms: int, count: int = WINDOW_COUNT, window_ms: int = WINDOW_MS) -> list[int]:
+    """Window starts (ms) spread over the video, as the app picks them."""
+    usable = max(0, duration_ms - window_ms)
+    if usable <= 0:
+        return [0]
+    return [round(usable * (index + 0.5) / count) for index in range(count)]
+
+
+def read_audio(config: Config, url: str, start: float, seconds: float, timeout: float = 300) -> np.ndarray:
+    """Mono 16 kHz samples of a stretch of the video."""
+    network = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"] if url.startswith("http") else []
+    command = [
+        find_ffmpeg(config), "-hide_banner", "-nostdin", "-v", "error", *network, "-ss", f"{max(0.0, start):.3f}", "-i", url,
+        "-t", f"{seconds:.3f}", "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
+    ]
+    result = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+    if result.returncode != 0 and not result.stdout:
+        raise RuntimeError("ffmpeg failed: " + result.stderr.decode("utf-8", "replace").strip()[-300:])
+    return np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def speech_runs(audio: np.ndarray) -> list[list[int]]:
+    """Speech as [first_bin, end_bin) runs of 20 ms bins."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    if audio.size == 0:
+        return []
+    options = VadOptions(threshold=0.5, min_speech_duration_ms=100, min_silence_duration_ms=150, speech_pad_ms=30)
+    samples_per_bin = SAMPLE_RATE * BIN_MS // 1000
+    return [[segment["start"] // samples_per_bin, -(-segment["end"] // samples_per_bin)]
+            for segment in get_speech_timestamps(audio, options)]
+
+
+class SpeechCache:
+    def __init__(self, config: Config, reader=read_audio) -> None:
+        self.config = config
+        self.read_audio = reader
+        self.entries: OrderedDict[tuple[str, int], dict] = OrderedDict()
+        self.pending: dict[tuple[str, int], threading.Event] = {}
+        self.lock = threading.Lock()
+
+    def _window(self, url: str, start: int) -> dict | None:
+        try:
+            audio = self.read_audio(self.config, url, start / 1000, WINDOW_MS / 1000, timeout=300)
+        except Exception as error:  # noqa: BLE001 - a missing window only lowers the evidence
+            log.warning("speech window at %d ms not read: %s", start, error)
+            return None
+        bins = len(audio) * 1000 // SAMPLE_RATE // BIN_MS
+        if bins < WINDOW_MS // BIN_MS // 2:
+            return None
+        return {"start": start, "bins": bins, "runs": speech_runs(audio)}
+
+    def _compute(self, url: str, duration_ms: int) -> dict:
+        starts = pick_windows(duration_ms)
+        with ThreadPoolExecutor(PARALLEL) as pool:
+            windows = [window for window in pool.map(lambda start: self._window(url, start), starts) if window]
+        return {"durationMs": duration_ms, "binMs": BIN_MS, "windows": windows}
+
+    def get(self, url: str, duration_ms: int) -> dict:
+        # One computation per video, whoever asks first; the others wait for it.
+        key = (url, duration_ms // 1000)
+        while True:
+            with self.lock:
+                if key in self.entries:
+                    self.entries.move_to_end(key)
+                    return self.entries[key]
+                event = self.pending.get(key)
+                if event is None:
+                    event = self.pending[key] = threading.Event()
+                    break
+            event.wait(600)
+        try:
+            result = self._compute(url, duration_ms)
+            with self.lock:
+                if result["windows"]:
+                    self.entries[key] = result
+                    while len(self.entries) > CACHED_VIDEOS:
+                        self.entries.popitem(last=False)
+            return result
+        finally:
+            with self.lock:
+                self.pending.pop(key, None)
+            event.set()

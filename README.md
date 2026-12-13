@@ -10,6 +10,7 @@ Também serve:
 
 - **Legendas feitas por pessoas** (addon `/human`): busca no OpenSubtitles, SubDL, SubSource, Addic7ed (Gestdown), YIFY, TVsubtitles, Subtitulamos, BSPlayer (pelo hash do arquivo) e Legendei (português do Brasil), descarta arquivos quebrados e põe as melhores primeiro. Nada é traduzido por IA: quando não existe em português, não aparece em português.
 - **Pular abertura, recap e créditos** (`/segments`): marcações feitas no player, detecção pela impressão digital do áudio (a música da abertura se repete em todos os episódios da temporada; a partir do segundo episódio assistido, os dois ganham os tempos) e as bases comunitárias IntroDB e TheIntroDB.
+- **Legenda no tempo certo, sozinha** (`/speech`): detecta onde há fala em 12 trechos do vídeo com o Silero VAD; o app da TV usa isso para acertar o tempo de cada legenda (atraso, 25/24 fps e versões com cortes diferentes) e esconder as que não são do vídeo.
 - **Assistir juntos** (`/party`): mantém play, pausa e posição iguais para todos da sala, com reações.
 - **Prévias da barra de tempo**: folhas de quadros do vídeo inteiro feitas em segundo plano (`/sprites`) e quadros reduzidos para a TV (`/thumb`).
 - **X-Ray por rosto** (`/xray`): diz quem do elenco está na tela no quadro pausado. Só dá nome quando tem certeza; rosto de perfil ou desconhecido fica sem nome.
@@ -53,6 +54,7 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 | `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon de legendas feitas por pessoas (sem IA) |
 | `GET` | `/human/list?id=...&hash=&size=&filename=&duration_ms=` | a mesma lista, para o app |
 | `GET` | `/human/sub/{key}.srt` | baixa uma dessas legendas |
+| `GET` | `/speech?media=...&duration_ms=` | fala em 12 trechos de 30 s do vídeo: `{windows: [{start, bins, runs: [[de, até], ...]}]}` em blocos de 20 ms |
 | `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
 | `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → rostos do quadro com o índice do ator em `cast` (ou `null` quando não dá para ter certeza) e a caixa em frações do quadro; `GET /xray/info` diz se os modelos estão instalados |
 | `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
