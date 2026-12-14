@@ -1,23 +1,27 @@
+**English** | [Português (Brasil)](README.pt-BR.md)
+
 # stremio-subgen
 
-Legendas geradas por IA **a partir do áudio do próprio arquivo** que você está assistindo, com tradução por um modelo local. Tudo roda no seu PC, de graça.
+AI subtitles made from the audio of the file you're watching, translated by a local model. It all runs on your PC, for free.
 
-- **Transcrição:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`large-v3-turbo`, GPU NVIDIA; cai para CPU se não houver GPU). O tempo de cada fala vem do próprio áudio, então a legenda já nasce sincronizada com aquele release.
-- **Tradução:** modelo local no [Ollama](https://ollama.com) (escolhe o melhor instalado, preferindo Gemma; ou `SUBGEN_TRANSLATION_MODEL`), em blocos de 20 falas com contexto, mantendo nomes, tom e gírias.
-- **Cache:** cada vídeo é processado uma vez (`~/.stremio-subgen`).
+- **Transcription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`large-v3-turbo` on an NVIDIA GPU, falling back to the CPU). The timing comes from the audio itself, so the subtitle is in sync with that exact release.
+- **Translation:** a local model in [Ollama](https://ollama.com). It picks the best one installed, preferring Gemma, or the one in `SUBGEN_TRANSLATION_MODEL`. It translates 20 lines at a time with context, keeping names, tone and slang.
+- **Cache:** each video is processed once (`~/.stremio-subgen`).
 
-Também serve:
+It's also the companion service for the fork's apps ([web](https://github.com/batatinhafcbatatinha-pixel/stremio-web), [TV](https://github.com/batatinhafcbatatinha-pixel/stremio-tv), [Android](https://github.com/batatinhafcbatatinha-pixel/stremio-mobile), [PC](https://github.com/batatinhafcbatatinha-pixel/stremio-native)):
 
-- **Legendas feitas por pessoas** (addon `/human`): busca no OpenSubtitles, SubDL, SubSource, Addic7ed (Gestdown), YIFY, TVsubtitles, Subtitulamos, BSPlayer (pelo hash do arquivo) e Legendei (português do Brasil), descarta arquivos quebrados e põe as melhores primeiro. Nada é traduzido por IA: quando não existe em português, não aparece em português.
-- **Pular abertura, recap e créditos** (`/segments`): marcações feitas no player, detecção pela impressão digital do áudio (a música da abertura se repete em todos os episódios da temporada; a partir do segundo episódio assistido, os dois ganham os tempos) e as bases comunitárias IntroDB e TheIntroDB.
-- **Legenda no tempo certo, sozinha** (`/speech`): detecta onde há fala em 12 trechos do vídeo com o Silero VAD; o app da TV usa isso para acertar o tempo de cada legenda (atraso, 25/24 fps e versões com cortes diferentes) e esconder as que não são do vídeo.
-- **Assistir juntos** (`/party`): mantém play, pausa e posição iguais para todos da sala, com reações.
-- **Prévias da barra de tempo**: folhas de quadros do vídeo inteiro feitas em segundo plano (`/sprites`) e quadros reduzidos para a TV (`/thumb`).
-- **X-Ray por rosto** (`/xray`): diz quem do elenco está na tela no quadro pausado. Só dá nome quando tem certeza; rosto de perfil ou desconhecido fica sem nome.
-- **Painel técnico** (`/probe`): codecs, formato de HDR, cores e áudio do arquivo, lendo só o começo dele.
-- **Sincronização entre dispositivos** (`/sync`): as configurações que o app guarda em cada aparelho, por conta, e a mudança mais recente vence, item por item.
+- **X-Ray by face** (`/xray`): says who from the cast is in the paused frame. It only names someone when it's sure; profiles and unknown faces stay unnamed.
+- **Watch party** (`/party`): keeps play, pause and position the same for everyone in the room, with avatars and reactions.
+- **Seek bar previews:** sprite sheets of the whole video made in the background (`/sprites`), and smaller frames for TVs (`/thumb`).
+- **Subtitles made by people** (`/human`): searches OpenSubtitles, SubDL, SubSource, Addic7ed (Gestdown), YIFY, TVsubtitles, Subtitulamos, BSPlayer (by file hash) and Legendei (Brazilian Portuguese), drops broken files and puts the best first. Nothing here is translated by AI: if there's no Portuguese subtitle, none shows up in Portuguese.
+- **Skip intro, recap and credits** (`/segments`): marks made in the player, detection by audio fingerprint (the opening song repeats across a season, so from the second episode you watch, both get times), and the IntroDB and TheIntroDB databases.
+- **Subtitle timing** (`/speech`): finds where there is speech in 12 parts of the video with Silero VAD. The apps use it to fix each subtitle's timing (delay, 25/24 fps, different cuts) and to hide subtitles that belong to another video.
+- **Technical panel** (`/probe`): codecs, HDR format, color and audio of the file, reading only its start.
+- **Sync between devices** (`/sync`): the settings each app keeps on the device, per account. The latest change wins, item by item.
 
-## Como usar
+![X-Ray](docs/img/xray.jpg)
+
+## Use
 
 ```bat
 python -m venv .venv
@@ -25,76 +29,77 @@ python -m venv .venv
 start-subgen.bat
 ```
 
-Para rodar sem janela, com um ícone perto do relógio, use `start-subgen-tray.bat`. O menu do ícone tem **Iniciar com o Windows**.
+To run it without a window, with an icon by the clock, use `start-subgen-tray.bat`. The icon's menu has Start with Windows.
 
-Para o X-Ray, baixe os modelos de rosto uma vez com `fetch-xray-models.bat`.
+For X-Ray, download the face models once with `fetch-xray-models.bat`.
 
-O serviço sobe em `http://<IP do PC>:7861`. No fork do Stremio, o menu de legendas mostra **Gerar legenda com IA**. A TV usa o mesmo endereço pela rede local.
+The service runs at `http://<PC IP>:7861`. In the fork, the subtitle menu shows Generate subtitles with AI. TVs reach the same address over the local network.
 
-Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest.json` em qualquer app Stremio (inclusive o oficial da TV) e as legendas já geradas aparecem lá.
+It's also a Stremio addon: install `http://<PC IP>:7861/manifest.json` in any Stremio app, including the official TV app, and the subtitles you've already generated show up there.
 
 ## API
 
-| Método | Caminho | |
+| Method | Path | |
 |---|---|---|
-| `POST` | `/jobs` | `{ mediaUrl, key?, targets: ["pt-BR"], sourceLanguage?, stremioId?, filename?, videoHash? }` → tarefa |
-| `GET` | `/jobs?key=...` | procura uma tarefa pela chave (não cria) |
-| `GET` | `/jobs/{id}` | `status` (`queued`/`running`/`done`/`failed`), `stage`, `progress` (0–1), `subtitles[]` |
-| `GET` | `/subs/{id}/{lang}.vtt` / `.srt` | legenda |
-| `GET` | `/health` | modelo, dispositivo, se a tradução está disponível |
-| `GET` | `/manifest.json`, `/subtitles/...` | addon do Stremio |
-| `GET` | `/segments/{tt:s:e}` | abertura, recap e créditos do episódio |
-| `POST` | `/segments/{tt:s:e}/detect` · `/mark` | detecta pelo áudio · grava uma marcação feita no player |
-| `GET` | `/probe?url=...` | codecs, HDR, cores e faixas de áudio do arquivo (ffprobe) |
-| `GET` | `/thumb?src=...&w=384` | quadro do preview reduzido (o servidor de streaming manda em resolução cheia) |
-| `WS` | `/party/{sala}` | assistir juntos: `join`, `state` (`paused`, `time` em ms), `avatar` e reações, sincronizados entre os membros |
-| `GET` | `/party/info` | endereços do serviço na rede (para o convite) e se ele serve o app |
-| `POST` | `/sprites` | `{ mediaUrl, key, duration }` → monta em segundo plano folhas com os quadros do vídeo inteiro |
-| `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | andamento, índice WebVTT (`#xywh=`) e folhas 10x10 |
-| `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon de legendas feitas por pessoas (sem IA) |
-| `GET` | `/human/list?id=...&hash=&size=&filename=&duration_ms=` | a mesma lista, para o app |
-| `GET` | `/human/sub/{key}.srt` | baixa uma dessas legendas |
-| `GET` | `/speech?media=...&duration_ms=` | fala em 12 trechos de 30 s do vídeo: `{windows: [{start, bins, runs: [[de, até], ...]}]}` em blocos de 20 ms |
-| `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
-| `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → rostos do quadro com o índice do ator em `cast` (ou `null` quando não dá para ter certeza) e a caixa em frações do quadro; `GET /xray/info` diz se os modelos estão instalados |
-| `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
+| `POST` | `/jobs` | `{ mediaUrl, key?, targets: ["pt-BR"], sourceLanguage?, stremioId?, filename?, videoHash? }` → job |
+| `GET` | `/jobs?key=...` | looks up a job by key (doesn't create one) |
+| `GET` | `/jobs/{id}` | `status` (`queued`/`running`/`done`/`failed`), `stage`, `progress` (0-1), `subtitles[]` |
+| `GET` | `/subs/{id}/{lang}.vtt` / `.srt` | subtitle |
+| `GET` | `/health` | model, device, whether translation is available |
+| `GET` | `/manifest.json`, `/subtitles/...` | Stremio addon |
+| `GET` | `/segments/{tt:s:e}` | intro, recap and credits of the episode |
+| `POST` | `/segments/{tt:s:e}/detect` · `/mark` | detect from the audio · save a mark made in the player |
+| `GET` | `/probe?url=...` | codecs, HDR, color and audio tracks of the file (ffprobe) |
+| `GET` | `/thumb?src=...&w=384` | smaller preview frame (the streaming server sends full size) |
+| `WS` | `/party/{room}` | watch party: `join`, `state` (`paused`, `time` in ms), `avatar` and reactions, shared between members |
+| `GET` | `/party/info` | the service's network addresses (for invites) and whether it serves the app |
+| `POST` | `/sprites` | `{ mediaUrl, key, duration }` → builds sprite sheets of the whole video in the background |
+| `GET` | `/sprites/{id}` · `/sprites/{id}/sprites.vtt` · `/sprites/{id}/{n}.jpg` | progress, WebVTT index (`#xywh=`) and 10x10 sheets |
+| `GET` | `/human/manifest.json`, `/human/subtitles/...` | addon with subtitles made by people (no AI) |
+| `GET` | `/human/list?id=...&hash=&size=&filename=&duration_ms=` | the same list, for the app |
+| `GET` | `/human/sub/{key}.srt` | downloads one of those subtitles |
+| `GET` | `/speech?media=...&duration_ms=` | speech in 12 parts of 30 s: `{windows: [{start, bins, runs: [[from, to], ...]}]}` in 20 ms bins |
+| `GET` `POST` | `/sync/{account}` | sync: `GET` returns `{entries}`; `POST {changes: {key: {value, updatedAt}}}` merges (latest wins; `value: null` deletes) |
+| `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → faces in the frame with the actor's index in `cast` (or `null` when unsure) and the box as fractions of the frame; `GET /xray/info` says whether the models are installed |
+| `GET` | `/app/` | the web app (only with `SUBGEN_WEB_DIR`): watch party invite links open here |
 
-## Configuração (variáveis de ambiente)
+## Settings (environment variables)
 
-| Variável | Padrão |
+| Variable | Default |
 |---|---|
 | `SUBGEN_HOST` / `SUBGEN_PORT` | `0.0.0.0` / `7861` |
 | `SUBGEN_MODEL` | `large-v3-turbo` |
 | `SUBGEN_DEVICE` / `SUBGEN_COMPUTE` | `cuda` / `int8_float16` |
-| `SUBGEN_TRANSLATION_MODEL` | (automático) |
+| `SUBGEN_TRANSLATION_MODEL` | (automatic) |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` |
-| `SUBGEN_FFMPEG` | ffmpeg do PATH ou o do Stremio |
+| `SUBGEN_FFMPEG` | ffmpeg from the PATH or Stremio's |
 | `SUBGEN_CACHE` | `~/.stremio-subgen` |
-| `SUBGEN_WEB_DIR` | (vazio) pasta `build` do `stremio-web`; com ela, o serviço serve o app em `/app/` para os convites |
+| `SUBGEN_WEB_DIR` | (empty) the `stremio-web` `build` folder; with it, the service serves the app at `/app/` for invites |
 
-## Testes
+## Tests
 
 ```bat
 .venv\Scripts\pip install pytest
 .venv\Scripts\python -m pytest
 ```
 
-## Avisos
+## Warnings
 
-- O serviço escuta na rede local (para a TV alcançar) e baixa o áudio de qualquer URL que receber. Não exponha a porta 7861 para a internet.
-- Para torrents, o áudio vem do servidor de streaming do Stremio; o arquivo inteiro é lido uma vez.
+- The service listens on the local network (so TVs can reach it) and downloads the audio of any URL it gets. Don't expose port 7861 to the internet.
+- For torrents, the audio comes from Stremio's streaming server and the whole file is read once.
 
 ## Legal
 
-Projeto não oficial, sem ligação com a Stremio. A transcrição, a tradução e o X-Ray rodam no seu PC e só processam o que você pede. O que sai do PC: o nome, o hash e o ID do que está passando vão para os sites de legendas (`/human`) e para as bases de abertura (`/segments`), e as fotos do elenco do X-Ray são baixadas de onde o app indicar.
+Unofficial project, not affiliated with Stremio. Transcription, translation and X-Ray run on your PC and only process what you ask for. What leaves your PC: the name, hash and ID of what's playing go to the subtitle sites (`/human`) and the intro databases (`/segments`), and X-Ray cast photos are downloaded from wherever the app points.
 
-## Licença
+## License
 
 MIT.
 
-## Créditos
+## Credits
 
-- [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) e [Whisper](https://github.com/openai/whisper) da OpenAI (MIT)
-- [Ollama](https://ollama.com) (MIT) e o modelo [Gemma](https://ai.google.dev/gemma), sujeito aos termos de uso do Google
+- [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) and OpenAI's [Whisper](https://github.com/openai/whisper) (MIT)
+- [Ollama](https://ollama.com) (MIT) and the [Gemma](https://ai.google.dev/gemma) model, under Google's terms of use
 - [FastAPI](https://fastapi.tiangolo.com), [FFmpeg](https://ffmpeg.org)
-- X-Ray: [OpenCV](https://opencv.org) (Apache-2.0) com os modelos do [OpenCV Zoo](https://github.com/opencv/opencv_zoo) YuNet (MIT) e SFace (Apache-2.0); baixe com `fetch-xray-models.bat`
+- X-Ray: [OpenCV](https://opencv.org) (Apache-2.0) with the [OpenCV Zoo](https://github.com/opencv/opencv_zoo) YuNet (MIT) and SFace (Apache-2.0) models
+- [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
