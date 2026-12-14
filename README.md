@@ -86,8 +86,6 @@ Ele também é um **addon do Stremio**: instale `http://<IP do PC>:7861/manifest
 
 ## Legal
 
-Quando o player envia a duração em milissegundos (`duration_ms`), o Subgen oculta legendas sem falas durante o vídeo ou com três ou mais falas iniciadas mais de 30 segundos após o fim. Créditos e silêncio podem fazer a última fala terminar antes do vídeo. Legendas geradas para outro hash ou com diferença de duração superior a 30 segundos também ficam de fora. Sem duração, o serviço mantém a busca por arquivo e edição.
-
 Projeto não oficial, sem ligação com a Stremio. A transcrição, a tradução e o X-Ray rodam no seu PC e só processam o que você pede. O que sai do PC: o nome, o hash e o ID do que está passando vão para os sites de legendas (`/human`) e para as bases de abertura (`/segments`), e as fotos do elenco do X-Ray são baixadas de onde o app indicar.
 
 ## Licença
