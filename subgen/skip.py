@@ -78,7 +78,26 @@ def fingerprint(samples: np.ndarray) -> np.ndarray:
 
 
 def _popcount(values: np.ndarray) -> np.ndarray:
+    if hasattr(np, "bitwise_count"):  # numpy >= 2.0: one native pass
+        return np.bitwise_count(values)
     return _POPCOUNT16[values & 0xFFFF] + _POPCOUNT16[values >> 16]
+
+
+def _window_sums(values: np.ndarray, width: int = SMOOTH_FRAMES) -> np.ndarray:
+    """Sum of each centred window of `width` values, clipped at the edges.
+
+    Same numbers as np.convolve(values, np.ones(width), mode="same") (for
+    len(values) >= width), from a cumulative sum instead of `width` passes.
+    """
+    count, before, after = len(values), width // 2, (width + 1) // 2
+    if count < width:
+        return np.convolve(values.astype(np.int64), np.ones(width, dtype=np.int64), mode="same")
+    sums = np.zeros(count + 1, dtype=np.int64)
+    np.cumsum(values, out=sums[1:])
+    # Window i covers values[max(0, i - before):min(count, i + after)].
+    high = np.concatenate((sums[after:], np.full(after - 1, sums[-1])))
+    low = np.concatenate((np.zeros(before, dtype=np.int64), sums[:count - before]))
+    return high - low
 
 
 def _runs(mask: np.ndarray, max_gap: int = 0) -> list[tuple[int, int]]:
@@ -103,21 +122,22 @@ def common_segment(a: np.ndarray, b: np.ndarray, min_seconds: float, max_seconds
     if len(a) == 0 or len(b) == 0:
         return None
     best = None
-    kernel = np.ones(SMOOTH_FRAMES) / SMOOTH_FRAMES
     min_frames = int(min_seconds / HOP_SECONDS)
+    # Smoothed errors are window sums / SMOOTH_FRAMES; compare the sums, exactly.
+    limit = MATCH_BITS * SMOOTH_FRAMES
     for lag in range(-(len(b) - min_frames), len(a) - min_frames):
         a0, b0 = max(0, lag), max(0, -lag)
         length = min(len(a) - a0, len(b) - b0)
-        if length < min_frames:
+        # A run is never longer than the overlap: such a lag cannot beat the best.
+        if length < min_frames or (best is not None and length <= best[1] - best[0]):
             continue
-        errors = _popcount(a[a0:a0 + length] ^ b[b0:b0 + length]).astype(np.float32)
-        smooth = np.convolve(errors, kernel, mode="same")
-        for start, end in _runs(smooth < MATCH_BITS, MAX_GAP_FRAMES):
+        sums = _window_sums(_popcount(a[a0:a0 + length] ^ b[b0:b0 + length]))
+        for start, end in _runs(sums < limit, MAX_GAP_FRAMES):
             frames = end - start
             if frames < min_frames:
                 continue
             if best is None or frames > best[1] - best[0]:
-                best = (a0 + start, a0 + end, b0 + start, b0 + end, float(smooth[start:end].mean()))
+                best = (a0 + start, a0 + end, b0 + start, b0 + end, float(sums[start:end].mean()) / SMOOTH_FRAMES)
     if best is None:
         return None
     start_a, end_a, start_b, end_b, score = best

@@ -86,3 +86,12 @@ def test_manual_mark_is_reused_in_other_episodes(tmp_path):
     detected = store.episode("tt0000001", 1, 2)["detected"]
     assert detected[0]["type"] == "intro" and detected[0]["source"] == "manual-match"
     assert abs(detected[0]["start"] - 64000) < 1500 and detected[0]["end"] - detected[0]["start"] == 30000
+
+
+def test_window_sums_match_centred_convolution():
+    from subgen.skip import SMOOTH_FRAMES, _window_sums
+    rng = np.random.default_rng(4)
+    for size in (1, 15, 31, 32, 33, 500):
+        errors = rng.integers(0, 33, size).astype(np.uint8)
+        expected = np.convolve(errors.astype(np.int64), np.ones(SMOOTH_FRAMES, dtype=np.int64), mode="same")
+        assert np.array_equal(_window_sums(errors), expected), size
