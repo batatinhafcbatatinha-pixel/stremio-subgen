@@ -45,5 +45,35 @@ class FormatTests(unittest.TestCase):
         self.assertIn("01:02:03,004 --> 01:02:04,500", to_srt(cues))
 
 
+class WavTests(unittest.TestCase):
+    def test_read_wav_matches_samples(self):
+        import os
+        import tempfile
+        import wave
+
+        import numpy as np
+
+        from subgen import pipeline
+
+        samples = np.array([-32768, -1, 0, 1, 12345, 32767] * 50001, dtype=np.int16)
+        handle, path = tempfile.mkstemp(suffix=".wav")
+        os.close(handle)
+        try:
+            with wave.open(path, "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(16000)
+                out.writeframes(samples.tobytes())
+            original_chunk, pipeline._WAV_CHUNK = pipeline._WAV_CHUNK, 7777  # several chunks, last one partial
+            try:
+                audio = pipeline._read_wav(path)
+            finally:
+                pipeline._WAV_CHUNK = original_chunk
+        finally:
+            os.unlink(path)
+        self.assertEqual(audio.dtype, np.float32)
+        np.testing.assert_array_equal(audio, samples.astype(np.float32) / 32768.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -130,6 +130,9 @@ def _load_model(config: Config):
     return _model
 
 
+_WAV_CHUNK = 16000 * 60  # samples: one minute of audio
+
+
 def _read_wav(path: str):
     """16 kHz mono PCM WAV (written by extract_audio) as float32 samples."""
     import wave
@@ -139,8 +142,19 @@ def _read_wav(path: str):
     with wave.open(path, "rb") as handle:
         if handle.getframerate() != 16000 or handle.getnchannels() != 1 or handle.getsampwidth() != 2:
             raise RuntimeError("expected 16 kHz mono 16-bit WAV")
-        frames = handle.readframes(handle.getnframes())
-    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        # Converted in chunks into one float32 array: a whole film read at
+        # once kept the raw bytes and two float32 copies alive together.
+        audio = np.empty(handle.getnframes(), dtype=np.float32)
+        filled = 0
+        while filled < len(audio):
+            chunk = np.frombuffer(handle.readframes(min(_WAV_CHUNK, len(audio) - filled)), dtype=np.int16)
+            if not chunk.size:
+                break
+            audio[filled:filled + chunk.size] = chunk
+            filled += chunk.size
+    audio = audio[:filled]
+    audio /= 32768.0
+    return audio
 
 
 def unload_model() -> None:
