@@ -157,10 +157,10 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     # Speech in windows of the video (Silero VAD), for automatic subtitle timing.
     @app.get("/speech")
-    def speech_windows(media: str, duration_ms: int):
+    def speech_windows(media: str, duration_ms: int, position_ms: int = 0):
         if not media.startswith(("http://", "https://")) or not (90_000 <= duration_ms <= 24 * 3600 * 1000):
             raise HTTPException(400, "media must be an http(s) URL and duration_ms 90 s to 24 h")
-        result = speech.get(media, duration_ms)
+        result = speech.get(media, duration_ms, position_ms=position_ms)
         if not result["windows"]:
             raise HTTPException(502, "no audio could be read")
         return result

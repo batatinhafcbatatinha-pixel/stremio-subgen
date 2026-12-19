@@ -59,3 +59,24 @@ def test_a_video_that_cannot_be_read_is_retried_later():
     assert cache.get("http://x/abc/0", 600_000)["windows"] == []
     cache.get("http://x/abc/0", 600_000)
     assert len(calls) == 24
+
+
+def test_one_window_does_not_poison_cache(monkeypatch):
+    monkeypatch.setattr("subgen.speech.speech_runs", lambda audio: [[10, 45]])
+    missing = set(pick_windows(600_000)[1:])
+    calls = []
+    cache = SpeechCache(Config(), reader=_reader(calls, fail_at=missing))
+    assert len(cache.get("http://x/movie", 600_000)["windows"]) == 1
+    missing.clear()
+    assert len(cache.get("http://x/movie", 600_000)["windows"]) == 12
+
+
+def test_torrent_uses_one_bounded_read_near_playback(monkeypatch):
+    monkeypatch.setattr("subgen.speech.speech_runs", lambda audio: [[10, 45]])
+    calls = []
+    cache = SpeechCache(Config(), reader=_reader(calls))
+    url = "http://pc:11470/" + "a" * 40 + "/0"
+    result = cache.get(url, 600_000, position_ms=250_000)
+    assert calls == [220]
+    assert [w["start"] for w in result["windows"]] == list(range(220_000, 400_000, 30_000))
+    assert cache.get(url, 600_000, position_ms=260_000) is result

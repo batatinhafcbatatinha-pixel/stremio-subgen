@@ -11,10 +11,12 @@ the streaming server with ffmpeg, a few at a time, and kept per video.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -28,6 +30,7 @@ SAMPLE_RATE = 16000
 PARALLEL = 3
 log = logging.getLogger(__name__)
 CACHED_VIDEOS = 16
+MIN_WINDOWS = 3
 
 
 def pick_windows(duration_ms: int, count: int = WINDOW_COUNT, window_ms: int = WINDOW_MS) -> list[int]:
@@ -82,13 +85,34 @@ class SpeechCache:
             return None
         return {"start": start, "bins": bins, "runs": speech_runs(audio)}
 
-    def _compute(self, url: str, duration_ms: int) -> dict:
+    def _torrent_windows(self, url: str, duration_ms: int, position_ms: int) -> list[dict]:
+        # A single sequential read shares pieces with the player. Twelve seeks
+        # around the file otherwise compete with the TV for the same swarm.
+        span = min(duration_ms, 6 * WINDOW_MS)
+        start = min(max(0, position_ms - WINDOW_MS), duration_ms - span)
+        try:
+            audio = self.read_audio(self.config, url, start / 1000, span / 1000, timeout=90)
+        except Exception as error:
+            log.warning("torrent speech read failed: %s", type(error).__name__)
+            return []
+        size = SAMPLE_RATE * WINDOW_MS // 1000
+        windows = []
+        for i in range(len(audio) // size):
+            runs = speech_runs(audio[i * size:(i + 1) * size])
+            if runs:
+                windows.append({"start": start + i * WINDOW_MS, "bins": WINDOW_MS // BIN_MS, "runs": runs})
+        return windows
+
+    def _compute(self, url: str, duration_ms: int, position_ms: int) -> dict:
+        if re.search(r"/[0-9a-fA-F]{40}/-?\d+/?$", urlsplit(url).path):
+            windows = self._torrent_windows(url, duration_ms, position_ms)
+            return {"durationMs": duration_ms, "binMs": BIN_MS, "windows": windows}
         starts = pick_windows(duration_ms)
         with ThreadPoolExecutor(PARALLEL) as pool:
             windows = [window for window in pool.map(lambda start: self._window(url, start), starts) if window]
         return {"durationMs": duration_ms, "binMs": BIN_MS, "windows": windows}
 
-    def get(self, url: str, duration_ms: int) -> dict:
+    def get(self, url: str, duration_ms: int, position_ms: int = 0) -> dict:
         # One computation per video, whoever asks first; the others wait for it.
         key = (url, duration_ms // 1000)
         while True:
@@ -102,9 +126,9 @@ class SpeechCache:
                     break
             event.wait(600)
         try:
-            result = self._compute(url, duration_ms)
+            result = self._compute(url, duration_ms, position_ms)
             with self.lock:
-                if result["windows"]:
+                if len(result["windows"]) >= MIN_WINDOWS:
                     self.entries[key] = result
                     while len(self.entries) > CACHED_VIDEOS:
                         self.entries.popitem(last=False)
