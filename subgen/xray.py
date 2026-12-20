@@ -102,6 +102,7 @@ class FaceXray:
     def __init__(self, config: Config) -> None:
         self.config = config
         self.lock = threading.Lock()
+        self.photo_batch = threading.Lock()
         self.detector = None
         self.recognizer = None
         self.photos: OrderedDict[str, object] = OrderedDict()
@@ -115,6 +116,7 @@ class FaceXray:
         import cv2
 
         if self.detector is None:
+            cv2.setNumThreads(1)
             self.detector = cv2.FaceDetectorYN.create(DETECTOR, "", (320, 320), FACE_SCORE, 0.3, 50)
             self.recognizer = cv2.FaceRecognizerSF.create(RECOGNIZER, "")
         return self.detector, self.recognizer
@@ -146,7 +148,7 @@ class FaceXray:
         command = [
             find_ffmpeg(self.config), "-hide_banner", "-loglevel", "error", "-nostdin",
             # -ss before -i: a fast seek by ranges, then the exact frame.
-            "-ss", f"{max(0.0, seconds):.3f}", *network, "-i", media_url,
+            "-ss", f"{max(0.0, seconds):.3f}", *network, "-threads", "2", "-i", media_url,
             "-frames:v", "1", "-vf", f"scale='min({FRAME_WIDTH},iw)':-2",
             "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
         ]
@@ -162,7 +164,7 @@ class FaceXray:
         import cv2
         import numpy as np
 
-        response = self.session.get(url, timeout=10, stream=True)
+        response = self.session.get(url, timeout=4, stream=True)
         response.raise_for_status()
         data = b""
         for chunk in response.iter_content(65536):
@@ -226,8 +228,13 @@ class FaceXray:
         cast = [member for member in cast[:MAX_CAST] if isinstance(member, dict)]
         urls = [member.get("photo") for member in cast]
         usable = [url for url in urls if isinstance(url, str) and url.startswith("https://")]
-        image = self.frame(media_url, seconds)
-        features = self.photo_features(sorted(set(usable)))
+        # Overlap portrait I/O with the seek. Serialize batches so rapid
+        # pauses share the same cached embeddings, even on a cold start.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            frame = pool.submit(self.frame, media_url, seconds)
+            with self.photo_batch:
+                features = self.photo_features(list(dict.fromkeys(usable)))
+            image = frame.result()
         height, width = image.shape[:2]
         with self.lock:
             faces = [face for face in self._faces(image) if float(face[2]) >= MIN_FACE and float(face[3]) >= MIN_FACE]

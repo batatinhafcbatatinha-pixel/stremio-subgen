@@ -60,6 +60,7 @@ It's also a Stremio addon: install `http://<PC IP>:7861/manifest.json` in any St
 | `GET` | `/human/sub/{key}.srt` | downloads one of those subtitles |
 | `GET` | `/speech?media=...&duration_ms=` | speech in 12 parts of 30 s: `{windows: [{start, bins, runs: [[from, to], ...]}]}` in 20 ms bins |
 | `GET` `POST` | `/sync/{account}` | sync: `GET` returns `{entries}`; `POST {changes: {key: {value, updatedAt}}}` merges (latest wins; `value: null` deletes) |
+| `POST` | `/xray/cast` | `{ imdbId, billing, dubbed }` Movie credits and portraits. Looks up the title ID on Wikidata or Cinemeta and actor names on TVmaze or Wikipedia. |
 | `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → faces in the frame with the actor's index in `cast` (or `null` when unsure) and the box as fractions of the frame; `GET /xray/info` says whether the models are installed |
 | `GET` | `/app/` | the web app (only with `SUBGEN_WEB_DIR`): watch party invite links open here |
 

@@ -22,7 +22,7 @@ from .jobs import JobManager, job_id_for
 from .human import HumanSubtitles, fits_duration
 from .sync import SyncStore
 from .speech import SpeechCache
-from . import xray as face_xray
+from . import xray as face_xray, cast as cast_lookup
 
 # Stremio uses ISO 639-2 codes for subtitles.
 STREMIO_LANG = {"en": "eng", "pt-BR": "por", "pt": "por", "es": "spa", "fr": "fre", "de": "ger", "it": "ita", "ja": "jpn"}
@@ -42,6 +42,12 @@ class JobRequest(BaseModel):
 class DetectBody(BaseModel):
     url: str
     duration: int | None = None  # ms
+
+
+class CastBody(BaseModel):
+    imdbId: str
+    billing: list[str]
+    dubbed: bool = False
 
 
 class XrayBody(BaseModel):
@@ -132,6 +138,10 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/xray/info")
     def xray_info():
         return {"faces": face_xray.available()}
+
+    @app.post("/xray/cast")
+    def xray_cast(body: CastBody):
+        return cast_lookup.resolve(body.imdbId, body.billing[:12], body.dubbed)
 
     @app.post("/xray/faces")
     def xray_faces(body: XrayBody):

@@ -60,6 +60,7 @@ Ele também é um addon do Stremio: instale `http://<IP do PC>:7861/manifest.jso
 | `GET` | `/human/sub/{key}.srt` | baixa uma dessas legendas |
 | `GET` | `/speech?media=...&duration_ms=` | fala em 12 trechos de 30 s: `{windows: [{start, bins, runs: [[de, até], ...]}]}` em blocos de 20 ms |
 | `GET` `POST` | `/sync/{conta}` | sincronização: `GET` devolve `{entries}`; `POST {changes: {chave: {value, updatedAt}}}` junta (o mais recente vence; `value: null` apaga) |
+| `POST` | `/xray/cast` | `{ imdbId, billing, dubbed }` Elenco e fotos. Consulta o código do título no Wikidata ou Cinemeta e os nomes dos atores no TVmaze ou na Wikipédia. |
 | `POST` | `/xray/faces` | `{ url, time (ms), cast: [{actor, photo}] }` → rostos do quadro com o índice do ator em `cast` (ou `null` quando não há certeza) e a caixa em frações do quadro; `GET /xray/info` diz se os modelos estão instalados |
 | `GET` | `/app/` | o app web (só com `SUBGEN_WEB_DIR`): o link do convite do Assistir juntos abre por aqui |
 
