@@ -80,3 +80,6 @@ def test_torrent_uses_one_bounded_read_near_playback(monkeypatch):
     assert calls == [220]
     assert [w["start"] for w in result["windows"]] == list(range(220_000, 400_000, 30_000))
     assert cache.get(url, 600_000, position_ms=260_000) is result
+    later = cache.get(url, 600_000, position_ms=430_000)
+    assert later["windows"][0]["start"] == 400_000
+    assert calls == [220, 400]
