@@ -1,4 +1,5 @@
 import threading
+import subprocess
 import time
 
 import numpy as np
@@ -83,3 +84,14 @@ def test_torrent_uses_one_bounded_read_near_playback(monkeypatch):
     later = cache.get(url, 600_000, position_ms=430_000)
     assert later["windows"][0]["start"] == 400_000
     assert calls == [220, 400]
+
+
+def test_timeout_keeps_complete_torrent_windows(monkeypatch):
+    def stalled(*args, **kwargs):
+        raise subprocess.TimeoutExpired("ffmpeg", 90, output=bytes(SAMPLE_RATE * 91 * 2 + 1))
+
+    monkeypatch.setattr("subgen.speech.find_ffmpeg", lambda _: "ffmpeg")
+    monkeypatch.setattr("subgen.speech.subprocess.run", stalled)
+    monkeypatch.setattr("subgen.speech.speech_runs", lambda audio: [[10, 45]])
+    result = SpeechCache(Config()).get("http://pc:11470/" + "a" * 40 + "/0", 600_000)
+    assert len(result["windows"]) == 3

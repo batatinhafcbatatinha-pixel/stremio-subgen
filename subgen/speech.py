@@ -49,7 +49,13 @@ def read_audio(config: Config, url: str, start: float, seconds: float, timeout: 
         find_ffmpeg(config), "-hide_banner", "-nostdin", "-v", "error", *network, "-ss", f"{max(0.0, start):.3f}", "-i", url,
         "-t", f"{seconds:.3f}", "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
     ]
-    result = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        # A stalled next piece shouldn't discard complete windows already read.
+        if not error.stdout or len(error.stdout) < MIN_WINDOWS * WINDOW_MS * SAMPLE_RATE // 1000 * 2:
+            raise
+        return np.frombuffer(error.stdout, dtype=np.int16, count=len(error.stdout) // 2).astype(np.float32) / 32768.0
     if result.returncode != 0 and not result.stdout:
         raise RuntimeError("ffmpeg failed: " + result.stderr.decode("utf-8", "replace").strip()[-300:])
     return np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
