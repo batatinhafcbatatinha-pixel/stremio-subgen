@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+from pathlib import Path
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -42,6 +43,8 @@ def find_ffmpeg(config: Config) -> str:
         shutil.which("ffmpeg"),
         os.path.expandvars(r"%LOCALAPPDATA%\Programs\Stremio\ffmpeg.exe"),
         os.path.expandvars(r"%LOCALAPPDATA%\Programs\Stremio Fork\ffmpeg.exe"),
+        # The one that comes with the streaming server, in a folder next to this repo.
+        str(Path(__file__).resolve().parents[2] / "stremio-streaming-server" / "ffmpeg.exe"),
     ]
     for candidate in candidates:
         if candidate and os.path.isfile(candidate):
