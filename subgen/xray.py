@@ -140,19 +140,28 @@ class FaceXray:
 
     # -- inputs -----------------------------------------------------------
 
+    def _extract(self, media_url: str, seconds: float, options: list[str]):
+        network = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        return subprocess.run([
+            find_ffmpeg(self.config), "-hide_banner", "-loglevel", "error", "-nostdin", *options,
+            # -ss before -i: a fast seek by ranges, then on to the moment.
+            "-ss", f"{max(0.0, seconds):.3f}", *network, "-threads", "4", "-i", media_url,
+            "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale='min({FRAME_WIDTH},iw)':-2",
+            "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
+        ], capture_output=True, timeout=TIMEOUT_S)
+
     def frame(self, media_url: str, seconds: float):
         import cv2
         import numpy as np
 
-        network = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-        command = [
-            find_ffmpeg(self.config), "-hide_banner", "-loglevel", "error", "-nostdin",
-            # -ss before -i: a fast seek by ranges, then the exact frame.
-            "-ss", f"{max(0.0, seconds):.3f}", *network, "-threads", "2", "-i", media_url,
-            "-frames:v", "1", "-vf", f"scale='min({FRAME_WIDTH},iw)':-2",
-            "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
-        ]
-        result = subprocess.run(command, capture_output=True, timeout=TIMEOUT_S)
+        # The exact moment, not the nearest keyframe: seconds away can be
+        # another scene. A quick open, and frames no other frame needs are
+        # not decoded: that lands within a few frames (~0.1 s) of the pause
+        # in a half to a third of the time on 4K HEVC.
+        quick = ["-analyzeduration", "0", "-probesize", "1000000", "-skip_frame", "noref"]
+        result = self._extract(media_url, seconds, quick)
+        if result.returncode != 0 or not result.stdout:
+            result = self._extract(media_url, seconds, [])
         if result.returncode != 0 or not result.stdout:
             raise RuntimeError("ffmpeg could not read the frame: " + result.stderr.decode(errors="replace").strip()[-300:])
         image = cv2.imdecode(np.frombuffer(result.stdout, dtype=np.uint8), cv2.IMREAD_COLOR)

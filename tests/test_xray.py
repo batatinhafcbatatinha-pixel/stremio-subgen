@@ -57,3 +57,23 @@ def test_photo_processing_overlaps_downloads_and_reuses_cache():
     for _ in range(2):
         assert model.photo_features(["slow", "fast"]) == {"slow": "slow", "fast": "fast"}
     assert sorted(downloads) == ["fast", "slow"]
+
+
+def test_frame_falls_back_to_the_full_open():
+    from types import SimpleNamespace
+
+    import cv2
+    import numpy as np
+    from subgen.xray import FaceXray
+
+    _, picture = cv2.imencode(".jpg", np.zeros((8, 8, 3), np.uint8))
+    model = FaceXray(None)
+    asked = []
+
+    def extract(url, seconds, options):
+        asked.append(options)
+        return SimpleNamespace(returncode=1 if options else 0, stdout=b"" if options else picture.tobytes(), stderr=b"")
+
+    model._extract = extract
+    assert model.frame("http://pc/video", 12.0).shape == (8, 8, 3)
+    assert "noref" in asked[0] and asked[1] == []
