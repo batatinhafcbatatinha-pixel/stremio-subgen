@@ -15,6 +15,8 @@ face_recognition_sface_2021dec.onnx (Apache-2.0), in subgen/models.
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import subprocess
 import threading
@@ -107,6 +109,7 @@ class FaceXray:
         self.recognizer = None
         self.photos: OrderedDict[str, object] = OrderedDict()
         self.photos_lock = threading.Lock()
+        self.photos_read = False
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "stremio-subgen-xray/1.0"
 
@@ -199,8 +202,55 @@ class FaceXray:
         face = max(faces, key=lambda item: float(item[2]) * float(item[3]))
         return self._feature(image, face)
 
+    # The vectors outlive a restart: ~0.3 s a photo on a slow PC, a whole
+    # cast at the first pause.
+    def _photos_file(self) -> str | None:
+        return os.path.join(self.config.cache_dir, "xray-photos.json") if self.config else None
+
+    def _read_photos(self) -> None:
+        self.photos_read = True
+        path = self._photos_file()
+        if not path or not os.path.isfile(path):
+            return
+        import numpy as np
+
+        try:
+            with open(path, encoding="utf-8") as file:
+                saved = json.load(file)
+            for url, vector in saved.items():
+                self.photos.setdefault(url, np.frombuffer(base64.b64decode(vector), np.float32).reshape(1, 128).copy())
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass  # made again from the photos
+
+    def _write_photos(self) -> None:
+        path = self._photos_file()
+        if not path:
+            return
+        saved = {url: base64.b64encode(vector.tobytes()).decode() for url, vector in self.photos.items() if vector is not None}
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as file:
+                json.dump(saved, file)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+
+    def warm(self, cast: list[dict]) -> None:
+        """The cast's photos (and the models) ready before the first pause."""
+        urls = [member.get("photo") for member in cast[:MAX_CAST]]
+        urls = list(dict.fromkeys(url for url in urls if isinstance(url, str) and url.startswith("https://")))
+
+        def work() -> None:
+            with self.photo_batch:
+                self.photo_features(urls)
+
+        if urls and available():
+            threading.Thread(target=work, name="xray-photos", daemon=True).start()
+
     def photo_features(self, urls: list[str]) -> dict[str, object]:
         with self.photos_lock:
+            if not self.photos_read:
+                self._read_photos()
             known = {url: self.photos[url] for url in urls if url in self.photos}
         missing = [url for url in urls if url not in known]
         if missing:
@@ -227,6 +277,7 @@ class FaceXray:
                     self.photos.move_to_end(url)
                 while len(self.photos) > PHOTO_CACHE:
                     self.photos.popitem(last=False)
+                self._write_photos()
         return known
 
     # -- the question -----------------------------------------------------

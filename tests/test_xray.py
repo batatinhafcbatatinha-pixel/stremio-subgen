@@ -77,3 +77,25 @@ def test_frame_falls_back_to_the_full_open():
     model._extract = extract
     assert model.frame("http://pc/video", 12.0).shape == (8, 8, 3)
     assert "noref" in asked[0] and asked[1] == []
+
+
+def test_photo_vectors_survive_a_restart(tmp_path):
+    from types import SimpleNamespace
+
+    import numpy as np
+    from subgen.xray import FaceXray
+
+    config = SimpleNamespace(cache_dir=str(tmp_path))
+    vector = np.arange(128, dtype=np.float32).reshape(1, 128)
+    first = FaceXray(config)
+    first._download = lambda url: url
+    first._photo_feature = lambda url, image: vector if url == "face" else None
+    first.photo_features(["face", "none"])
+
+    second = FaceXray(config)
+    asked = []
+    second._download = lambda url: asked.append(url)
+    second._photo_feature = lambda url, image: None
+    assert np.array_equal(second.photo_features(["face", "none"])["face"], vector)
+    # No face found, or a failed download: tried again.
+    assert asked == ["none"]

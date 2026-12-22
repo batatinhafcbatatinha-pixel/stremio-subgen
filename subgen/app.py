@@ -141,7 +141,9 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.post("/xray/cast")
     def xray_cast(body: CastBody):
-        return cast_lookup.resolve(body.imdbId, body.billing[:12], body.dubbed)
+        cast = cast_lookup.resolve(body.imdbId, body.billing[:12], body.dubbed)
+        faces.warm(cast)
+        return cast
 
     @app.post("/xray/faces")
     def xray_faces(body: XrayBody):
